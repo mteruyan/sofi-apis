@@ -44,6 +44,11 @@ def u(data, campo):
     val = data.get(campo, "")
     return val.strip().upper() if val else ""
 
+def correo(data, campo):
+    """Correo en minúsculas y sin espacios (no se pasa a mayúsculas como el resto). Vacío si no parece un correo."""
+    val = str(data.get(campo) or "").strip().lower().replace(" ", "")
+    return val[:150] if "@" in val and "." in val.split("@")[-1] else ""
+
 # ──────────────────────────────────────────────
 # Helper: insertar en tabla principal
 # ──────────────────────────────────────────────
@@ -55,8 +60,8 @@ def insertar_formulario_principal(cur, tipo, data):
         INSERT INTO admision_formularios
             (tipo_formulario, celular_registro, clinica, telefono_clinica,
              nombre_admisionista, correo_clinica, dni_paciente,
-             nombre_paciente, telefono_paciente, creado_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+             nombre_paciente, telefono_paciente, correo_paciente, creado_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING id
     """, (
         tipo,
@@ -68,6 +73,7 @@ def insertar_formulario_principal(cur, tipo, data):
         u(data, "dni_paciente"),
 		u(data, "nombre_paciente"),
         u(data, "telefono_paciente"),
+        correo(data, "correo_paciente"),
         ahora
     ))
     return cur.fetchone()[0]
@@ -277,7 +283,7 @@ def handle_admision_consulta(request):
         cur.execute("""
             SELECT tipo_formulario, celular_registro, clinica, telefono_clinica,
                    nombre_admisionista, correo_clinica, dni_paciente,
-                   nombre_paciente, telefono_paciente, creado_at
+                   nombre_paciente, telefono_paciente, creado_at, correo_paciente
             FROM admision_formularios
             WHERE id = %s AND tipo_formulario = %s
         """, (formulario_id, tipo))
@@ -299,6 +305,7 @@ def handle_admision_consulta(request):
             "nombre_paciente":    row[7],
             "telefono_paciente":  row[8],
             "creado_at":          str(row[9]),
+            "correo_paciente":    row[10] or "",
         }
 
         # Datos específicos según tipo
@@ -375,6 +382,7 @@ def _payload_eps_nuevo(data, correo_destino):
         "NOMBRE_ADMISIONISTA": data.get("nombre_admisionista", ""),
         "DOI_PACIENTE": data.get("dni_paciente", ""),
         "NOMBRE_PACIENTE": data.get("nombre_paciente", ""),
+        "CORREO_PACIENTE": correo(data, "correo_paciente"),
         "CELULAR_PACIENTE": data.get("celular_paciente", ""),
         "ESPECIALIDAD": data.get("especialidad", ""),
         "CORREO_DESTINO": correo_destino,
@@ -388,6 +396,7 @@ def _payload_sctr_nuevo(data, correo_destino):
         "NOMBRE_ADMISIONISTA": data.get("nombre_admisionista", ""),
         "DNI_PACIENTE": data.get("dni_paciente", ""),
         "NOMBRE_PACIENTE": data.get("nombre_paciente", ""),
+        "CORREO_PACIENTE": correo(data, "correo_paciente"),
         "CELULAR_PACIENTE": data.get("celular_registro", ""),
         "RUC": data.get("ruc_empresa", ""),
         "RAZON_SOCIAL": data.get("razon_social", ""),
@@ -411,6 +420,7 @@ def _payload_sctr_continuidad(data, correo_destino):
         "NOMBRE_ADMISIONISTA": data.get("nombre_admisionista", ""),
         "DOI_PACIENTE": data.get("dni_paciente", ""),
         "NOMBRE_PACIENTE": data.get("nombre_paciente", ""),
+        "CORREO_PACIENTE": correo(data, "correo_paciente"),
         "CELULAR_PACIENTE": data.get("celular_registro", ""),
         "RUC": data.get("ruc_empresa", ""),
         "RAZON_SOCIAL": data.get("razon_social", ""),

@@ -6343,7 +6343,8 @@ def extraer_datos_receta(archivo_bytes, mime_type="image/jpeg"):
     texto_crudo = resultado.document.text
 
     if not texto_crudo or len(texto_crudo.strip()) < 10:
-        return {"nombre_paciente": None, "fecha_emision": None, "diagnosticos": []}
+        return {"nombre_paciente": None, "fecha_emision": None, "diagnosticos": [],
+                "medicamentos": [], "insulina_detectada": False, "insulina_termino": None}
 
     prompt = f"""
 Extrae los siguientes datos de esta receta médica peruana. Responde SOLO con JSON,
@@ -6356,7 +6357,8 @@ Formato exacto:
   "fecha_emision": "YYYY-MM-DD o null si no se encuentra",
   "diagnosticos": [
     {{"cie10": "código CIE-10 EXACTO tal como está impreso, incluyendo cualquier sufijo después del punto (ej. I10.X, E11.9), sin recortar ni simplificar nada", "descripcion": "descripción del diagnóstico"}}
-  ]
+  ],
+  "medicamentos": ["nombre de cada medicamento recetado tal como aparece impreso (nombre comercial y/o genérico), sin dosis"]
 }}
 
 IMPORTANTE sobre el código CIE-10: el PRIMER carácter de un código CIE-10 SIEMPRE es una
@@ -6377,7 +6379,74 @@ Texto extraído del documento:
         datos = json.loads(texto_respuesta)
     except json.JSONDecodeError:
         datos = {"nombre_paciente": None, "fecha_emision": None, "diagnosticos": []}
+    if not isinstance(datos, dict):
+        datos = {"nombre_paciente": None, "fecha_emision": None, "diagnosticos": []}
+
+    medicamentos = datos.get("medicamentos")
+    if not isinstance(medicamentos, list):
+        medicamentos = []
+    datos["medicamentos"] = medicamentos
+
+    # ── Detección de insulina: en la lista de Gemini y, como respaldo, en el texto OCR completo ──
+    termino = detectar_insulina(" | ".join(str(m) for m in medicamentos if m)) or detectar_insulina(texto_crudo)
+    datos["insulina_detectada"] = bool(termino)
+    datos["insulina_termino"] = termino
     return datos
+
+# ───────────────────────────────────────────────────────────────
+# Regla insulina: Vive Sano + insulina en medicamentos → Krystal
+# ───────────────────────────────────────────────────────────────
+import unicodedata
+
+# Términos que identifican insulina (genéricos y nombres comerciales).
+# Se buscan como palabra completa (o prefijo en el caso de INSULIN*) sobre
+# texto en mayúsculas y sin tildes.
+TERMINOS_INSULINA = [
+    r"INSULINAS?", r"INSULINE",   # NO usa prefijo: evita "INSULINODEPENDIENTE", "INSULINORRESISTENCIA"
+    r"GLARGIN\w*",          # GLARGINA / GLARGINE
+    r"DETEMIR", r"DEGLUDEC", r"LISPRO", r"ASPART", r"GLULISIN\w*",
+    r"NPH",
+    r"LANTUS", r"TOUJEO", r"BASAGLAR", r"ABASAGLAR", r"SEMGLEE",
+    r"LEVEMIR", r"TRESIBA", r"RYZODEG", r"XULTOPHY", r"SOLIQUA",
+    r"HUMALOG", r"NOVORAPID", r"NOVOLOG", r"FIASP", r"APIDRA",
+    r"HUMULIN", r"NOVOLIN", r"INSULATARD", r"ACTRAPID", r"MIXTARD",
+    r"NOVOMIX",
+]
+_REGEX_INSULINA = re.compile(r"\b(" + "|".join(TERMINOS_INSULINA) + r")\b")
+
+# Frases de DIAGNÓSTICO que mencionan insulina pero no indican que se receta.
+_REGEX_EXCLUSIONES_INSULINA = re.compile(
+    r"RESISTENCIA\s+(A\s+)?(LA\s+)?INSULINAS?"
+    r"|INSULINO\s*-?\s*(NO\s+)?(DEPENDIENTE|RESISTENTE|RESISTENCIA|REQUIRIENTE)"
+)
+
+PROGRAMAS_VIVE_SANO = ("vive_sano_completo", "vive_sano_peas")
+
+def _normalizar_texto_busqueda(texto):
+    texto = unicodedata.normalize("NFKD", texto or "")
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return texto.upper()
+
+def detectar_insulina(texto):
+    """Devuelve el término de insulina encontrado (en mayúsculas) o None."""
+    if not texto:
+        return None
+    texto_norm = _REGEX_EXCLUSIONES_INSULINA.sub(" ", _normalizar_texto_busqueda(texto))
+    m = _REGEX_INSULINA.search(texto_norm)
+    return m.group(1) if m else None
+
+def aplicar_regla_insulina(programa_detectado, datos_receta):
+    """
+    Si el programa detectado es Vive Sano y la receta incluye insulina,
+    el paciente pasa a Krystal (prevalece sobre las demás reglas de
+    clasificación). Crónico Complejo NO se modifica.
+    Retorna (programa_final, regla_aplicada).
+    """
+    if programa_detectado in PROGRAMAS_VIVE_SANO and (datos_receta or {}).get("insulina_detectada"):
+        logging.info(f"[programa-cronico] Regla insulina: {programa_detectado} -> krystal "
+                     f"(término: {datos_receta.get('insulina_termino')})")
+        return "krystal", True
+    return programa_detectado, False
 
 _CONFUSIONES_OCR_GENERAL = {
     "1": "I", "0": "O", "5": "S", "8": "B", "6": "G", "2": "Z",
@@ -6782,6 +6851,13 @@ def handle_recibir_dni_cronico(request):
 
     datos_receta = extraer_datos_receta(receta_bytes, mime_type=receta_mime)
 
+    cur.execute("""
+        UPDATE sofi_programa_cronico_inscripciones
+        SET insulina_detectada = %s, insulina_termino = %s, actualizado_at = NOW()
+        WHERE id = %s
+    """, (datos_receta.get("insulina_detectada", False), datos_receta.get("insulina_termino"), inscripcion_id))
+    conn.commit()
+
     # ── Regla 1 (receta): mismo paciente que el DNI ──
     nombre_dni_completo = f"{datos_dni.get('nombres', '')} {datos_dni.get('apellidos', '')}".strip()
     nombre_receta = datos_receta.get("nombre_paciente") or ""
@@ -6831,6 +6907,9 @@ def handle_recibir_dni_cronico(request):
     # ── Regla 3: clasificar programa según diagnósticos ──
     diagnosticos = datos_receta.get("diagnosticos", [])
     programa_detectado, cie10_match, descripcion_match = determinar_programa_por_diagnosticos(diagnosticos, cur)
+
+    # ── Regla 3b: Vive Sano + insulina en medicamentos → Krystal (prevalece sobre la clasificación) ──
+    programa_detectado, regla_insulina_aplicada = aplicar_regla_insulina(programa_detectado, datos_receta)
 
     if not programa_detectado:
         motivo = "Ninguno de los diagnósticos de la receta corresponde a un programa disponible"
@@ -6891,6 +6970,7 @@ def handle_recibir_dni_cronico(request):
 
     return (json.dumps({
         "ok": True, "token": token, "estado": "dni_recibido", "programa": programa_detectado,
+        "regla_insulina": regla_insulina_aplicada,
         "link_firma": f"https://sntspe.com/programa-cronico/{token}"
     }), 200, HEADERS)
 
@@ -7319,11 +7399,14 @@ def handle_reprocesar_cronico(request):
         UPDATE sofi_programa_cronico_inscripciones
         SET nombres = %s, apellidos = %s, fecha_nacimiento = %s,
             domicilio = %s, distrito = %s, provincia = %s, departamento = %s,
-            tipo_documento = %s, actualizado_at = NOW()
+            tipo_documento = %s, insulina_detectada = %s, insulina_termino = %s,
+            actualizado_at = NOW()
         WHERE id = %s
     """, (datos_dni.get("nombres"), datos_dni.get("apellidos"), datos_dni.get("fecha_nacimiento"),
           datos_dni.get("domicilio"), datos_dni.get("distrito"), datos_dni.get("provincia"),
-          datos_dni.get("departamento"), datos_dni.get("tipo_documento"), inscripcion_id))
+          datos_dni.get("departamento"), datos_dni.get("tipo_documento"),
+          datos_receta.get("insulina_detectada", False), datos_receta.get("insulina_termino"),
+          inscripcion_id))
     conn.commit()
 
     # ── Regla 1: paciente de la receta coincide con el DNI ──
@@ -7374,6 +7457,9 @@ def handle_reprocesar_cronico(request):
     # ── Regla 3: clasificar programa según diagnósticos ──
     diagnosticos = datos_receta.get("diagnosticos", [])
     programa_detectado, cie10_match, descripcion_match = determinar_programa_por_diagnosticos(diagnosticos, cur)
+
+    # ── Regla 3b: Vive Sano + insulina en medicamentos → Krystal (prevalece sobre la clasificación) ──
+    programa_detectado, regla_insulina_aplicada = aplicar_regla_insulina(programa_detectado, datos_receta)
 
     if not programa_detectado:
         motivo = "Ninguno de los diagnósticos de la receta corresponde a un programa disponible"
@@ -7428,6 +7514,7 @@ def handle_reprocesar_cronico(request):
 
     return (json.dumps({
         "ok": True, "token": token, "estado": "dni_recibido", "programa": programa_detectado,
+        "regla_insulina": regla_insulina_aplicada,
         "link_firma": f"https://sntspe.com/programa-cronico/{token}"
     }), 200, HEADERS)
 
@@ -7710,7 +7797,8 @@ def handle_reporte_cronico(request):
                    dni_foto_anverso_url, dni_foto_reverso_url, url_receta,
                    pdf_consentimiento_url, danaconnect_enviado, danaconnect_error,
                    creado_at, firmado_at,
-                   intentos_recordatorio, fecha_ultimo_recordatorio, datos_ocr_raw
+                   intentos_recordatorio, fecha_ultimo_recordatorio, datos_ocr_raw,
+                   insulina_detectada, insulina_termino
             FROM sofi_programa_cronico_inscripciones
             WHERE 1=1
         """
@@ -7749,9 +7837,18 @@ def handle_reporte_cronico(request):
          dni_anverso_url, dni_reverso_url, url_receta,
          pdf_url, dana_enviado, dana_error,
          creado_at, firmado_at,
-         intentos_recordatorio, fecha_ultimo_recordatorio, datos_ocr_raw) = row
+         intentos_recordatorio, fecha_ultimo_recordatorio, datos_ocr_raw,
+         insulina_detectada, insulina_termino) = row
 
         color_estado = COLOR_ESTADO.get(estado, "#555")
+
+        insulina_html = ""
+        if insulina_detectada:
+            insulina_html = (
+                f'<br><span style="font-size:11px;background:#fff3e0;color:#ef6c00;'
+                f'padding:2px 6px;border-radius:10px;" title="Término detectado: {insulina_termino or ""}">'
+                f'💉 Insulina</span>'
+            )
         nombre_completo = f"{nombres or ''} {apellidos or ''}".strip() or "—"
 
         links = []
@@ -7814,7 +7911,7 @@ def handle_reporte_cronico(request):
             <td>{creado_at.strftime('%d/%m/%Y %H:%M') if creado_at else '—'}</td>
             <td>{nombre_completo}<br><span style="font-size:12px;color:#888;">{n_documento or ''}</span></td>
             <td>{celular or '—'}<br><span style="font-size:12px;color:#888;">{correo or ''}</span></td>
-            <td>{programa or '—'}</td>
+            <td>{programa or '—'}{insulina_html}</td>
             <td>{diagnostico_html}</td>
             <td><span style="color:{color_estado};font-weight:600;">{estado}</span>{motivo_html}</td>
             <td>{recordatorio_html}</td>

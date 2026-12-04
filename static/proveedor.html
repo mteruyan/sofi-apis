@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Panel de Proveedor — Sanitas</title>
 <link rel="icon" type="image/x-icon" href="/assets/favicon_sanitas.ico">
 <meta name="robots" content="noindex, nofollow">
@@ -184,56 +184,113 @@
   .totales{ display:flex; gap:10px; margin:10px 0; }
   .totales div{ flex:1; background:var(--gris); border-radius:10px; padding:10px; text-align:center; }
   .totales b{ display:block; font-size:22px; color:var(--azul); }
+
+  /* =========================================================
+     MODO LETRAS GRANDES (doctores)
+     ========================================================= */
+  html{ font-size:20px; }
+  body{ font-size:20px; line-height:1.4; }
+  .shell{ max-width:560px; }
+  header{ padding:18px 20px; }
+  header .quien .nombre{ font-size:26px; font-weight:800; }
+  header .quien .rol{ font-size:15px; }
+  main{ padding:18px; padding-bottom:40px; }
+  .card{ padding:22px; border-radius:16px; }
+  .estado-conexion{ font-size:17px; margin-bottom:14px; }
+  .dot-conexion{ width:12px; height:12px; }
+
+  .panel-disp{ text-align:center; padding:28px 20px; }
+  .estado-grande{ font-size:36px; font-weight:800; line-height:1.15; }
+  .estado-grande.on{ color:#167a33; }
+  .estado-grande.off{ color:var(--rojo); }
+  .estado-sub{ font-size:21px; color:#4b5a63; margin:10px 0 22px; }
+  .btn-disp{ width:100%; min-height:120px; border:none; border-radius:20px; font-size:31px; font-weight:800; color:#fff; cursor:pointer; padding:18px; line-height:1.15; }
+  .btn-disp.poner-on{ background:#167a33; }
+  .btn-disp.poner-off{ background:#4b5a63; }
+  .btn-disp:active{ transform:scale(.98); }
+  .btn-disp:disabled{ opacity:.6; cursor:wait; }
+
+  .vacio{ padding:30px 16px; }
+  .vacio .icono{ font-size:56px; }
+  .vacio p{ font-size:23px; }
+
+  .oferta-card h2{ font-size:31px; }
+  .oferta-card .badge-nueva{ font-size:17px; padding:6px 16px; }
+  .oferta-card .direccion{ font-size:25px; }
+  .oferta-card .distancia{ font-size:20px; }
+  .btn-rechazar, .btn-aceptar{ padding:24px 10px; font-size:27px; border-radius:16px; }
+  .btn-aceptar{ background:#167a33; }
+
+  .servicio-card .top-row{ flex-direction:column; align-items:flex-start; gap:10px; }
+  .servicio-card .tipo-badge{ font-size:17px; padding:6px 14px; }
+  .servicio-card .paso-actual{ font-size:20px; }
+  .servicio-card .direccion-cliente{ font-size:27px; }
+  .servicio-card .telefono-cliente{ font-size:21px; }
+  .datos-clinicos{ font-size:22px; }
+  .datos-clinicos b{ font-size:16px; }
+  .msgs-cliente{ font-size:22px; }
+  .msgs-cliente b{ font-size:16px; }
+  .btn-informar{ font-size:23px; padding:18px; }
+  #mapaServicio{ height:220px; }
+  .btn-llamar{ width:84px; height:84px; border-radius:16px; }
+  .btn-avanzar{ font-size:25px; padding:24px 12px; border-radius:16px; }
+  .btn-avanzar.finalizar{ background:#167a33; }
+  .btn-hist{ font-size:21px; padding:14px 18px; border-radius:12px; }
+  .ayuda a{ font-size:21px; font-weight:700; }
+  .opc-aviso{ font-size:23px; padding:18px; }
+  #avisoTexto{ font-size:21px; }
+  .modal-hist{ padding:22px; }
+
+  #pantallaVinculo, #pantallaConectando{ position:fixed; inset:0; z-index:5000; background:var(--gris); display:none; align-items:center; justify-content:center; padding:20px; overflow-y:auto; }
+  .v-card{ background:#fff; border-radius:20px; padding:30px 22px; width:100%; max-width:520px; box-shadow:0 2px 14px rgba(0,56,118,.12); text-align:center; }
+  .v-card h1{ font-size:33px; color:var(--azul); margin:0 0 10px; }
+  .v-card p{ font-size:22px; color:#4b5a63; margin:0 0 22px; line-height:1.4; }
+  .v-card input{ width:100%; padding:18px 16px; border:2px solid var(--borde); border-radius:14px; font-size:27px; margin-bottom:14px; font-family:inherit; }
+  .v-card .v-btn{ width:100%; min-height:90px; border:none; border-radius:18px; background:var(--azul-claro); color:#fff; font-size:29px; font-weight:800; cursor:pointer; }
+  .v-card .v-btn:disabled{ opacity:.6; }
+  .v-card .v-ver{ background:none; border:none; color:var(--azul-claro); font-size:23px; font-weight:700; padding:10px; cursor:pointer; margin-bottom:12px; }
+  .v-card .v-err{ color:var(--rojo); font-size:22px; min-height:32px; margin-top:14px; font-weight:700; }
 </style>
 </head>
 <body>
 
 <div class="shell">
 
-  <!-- El acceso (usuario + clave + Google Authenticator) lo dibuja mad_auth.js -->
+  <!-- Celular de la empresa (app Android): se vincula una vez con usuario y clave (#pantallaVinculo).
+       En el navegador, el acceso (usuario + clave + Google Authenticator) lo dibuja mad_auth.js -->
   <div id="appPrincipal" style="display:none; flex:1; flex-direction:column;">
     <header>
       <div class="quien">
         <div class="nombre" id="nombreProveedor">—</div>
-        <div class="rol">Proveedor Sanitas</div>
+        <div class="rol">Sanitas · Médico a domicilio</div>
       </div>
-      <div class="switch-disp">
-        <span class="etiqueta off" id="etiquetaDisp">Desconectado</span>
-        <button class="toggle" id="toggleDisponible" aria-label="Disponibilidad"></button>
-        <button id="btnSalir" style="margin-left:8px;background:none;border:1px solid rgba(255,255,255,.4);color:#fff;border-radius:6px;padding:4px 8px;font-size:11px;cursor:pointer">Salir</button>
-      </div>
+      <button id="btnSalir" style="background:none;border:2px solid rgba(255,255,255,.5);color:#fff;border-radius:10px;padding:10px 16px;font-size:18px;font-weight:700;cursor:pointer">Salir</button>
     </header>
 
     <main>
-      <div id="avisoApk" style="display:none;background:#fff8e6;border:1px solid #f0d58a;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px">
-        📲 Hay una versión nueva de la app. <a href="/static/app/sanitas-proveedor.apk" style="color:var(--azul);font-weight:700">Descargar e instalar</a>
-      </div>
-      <div id="cardHuella" class="card" style="display:none">
-        <b>👆 Ingreso con huella</b>
-        <p id="txtHuella" style="font-size:13px;color:var(--texto-mute);margin:6px 0 10px"></p>
-        <button id="btnHuella" class="btn-hist" style="display:inline-block"></button>
-        <div id="errHuella" style="color:var(--rojo);font-size:12.5px;margin-top:6px"></div>
+      <div id="avisoApk" style="display:none;background:#fff8e6;border:1px solid #f0d58a;border-radius:12px;padding:16px;font-size:20px;margin-bottom:14px">
+        📲 Hay una versión nueva de la app. <a href="/static/app/sanitas-proveedor.apk" style="color:var(--azul);font-weight:800">Descargar e instalar</a>
       </div>
       <div id="cardApk" class="card" style="display:none">
-        <b>📱 App para Android</b>
-        <p style="font-size:13px;color:var(--texto-mute);margin:6px 0 10px">Instala la app de Sanitas: comparte tu ubicación y te avisa de nuevas solicitudes aunque el celular esté bloqueado o la app minimizada.</p>
+        <b style="font-size:22px">📱 App para Android</b>
+        <p style="font-size:19px;color:var(--texto-mute);margin:8px 0 14px">Instala la app de Sanitas: comparte tu ubicación y te avisa de nuevas solicitudes aunque el celular esté bloqueado o la app minimizada.</p>
         <a href="/static/app/sanitas-proveedor.apk" class="btn-hist" style="display:inline-block;text-decoration:none">Descargar app</a>
       </div>
       <div id="cardInstalar" class="card" style="display:none">
-        <b>📲 Instala la app</b>
-        <p id="txtInstalar" style="font-size:13px;color:var(--texto-mute);margin:6px 0 10px"></p>
+        <b style="font-size:22px">📲 Instala la app</b>
+        <p id="txtInstalar" style="font-size:19px;color:var(--texto-mute);margin:8px 0 14px"></p>
         <button id="btnInstalar" class="btn-hist" style="display:none">Instalar</button>
       </div>
       <div id="cardAvisos" class="card" style="display:none">
-        <b>🔔 Avisos de nuevas solicitudes</b>
-        <p id="txtAvisos" style="font-size:13px;color:var(--texto-mute);margin:6px 0 10px"></p>
+        <b style="font-size:22px">🔔 Avisos de nuevas solicitudes</b>
+        <p id="txtAvisos" style="font-size:19px;color:var(--texto-mute);margin:8px 0 14px"></p>
         <button id="btnAvisos" class="btn-hist" style="display:none"></button>
       </div>
-      <div id="avisoUbic" style="display:none;background:#fdecea;color:#c0392b;border:1px solid #f0c2bb;border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px"></div>
+      <div id="avisoUbic" style="display:none;background:#fdecea;color:#a12a1d;border:2px solid #f0c2bb;border-radius:12px;padding:16px;font-size:21px;font-weight:600;margin-bottom:14px"></div>
 
-      <div id="avisoVersion" style="display:none;background:#e6f7f8;border:1px solid var(--teal);border-radius:8px;padding:10px 12px;font-size:13px;margin-bottom:12px">
+      <div id="avisoVersion" style="display:none;background:#e6f7f8;border:2px solid var(--teal);border-radius:12px;padding:16px;font-size:20px;margin-bottom:14px">
         🔄 Hay una versión nueva de la app.
-        <button class="btn-hist" id="btnActualizarApp" style="margin-left:6px;padding:6px 10px">Actualizar ahora</button>
+        <button class="btn-hist" id="btnActualizarApp" style="margin-top:8px">Actualizar ahora</button>
       </div>
 
       <div class="estado-conexion">
@@ -241,63 +298,59 @@
         <span id="textoConexion">Sincronizado</span>
       </div>
 
-      <div id="contenedorDinamico"></div>
-
-      <div class="card resumen">
-        <div><div class="k">Hoy</div><div class="n" id="rHoy">–</div></div>
-        <div><div class="k">Este mes</div><div class="n" id="rMes">–</div></div>
-        <button class="btn-hist" id="btnHistorial">📊 Ver historial</button>
+      <div id="panelDisp" class="card panel-disp">
+        <div id="textoEstado" class="estado-grande off">NO ESTÁ DISPONIBLE</div>
+        <div id="subtextoEstado" class="estado-sub">No recibirá solicitudes.</div>
+        <button id="toggleDisponible" class="btn-disp poner-on" type="button">PONERME DISPONIBLE</button>
       </div>
+
+      <div id="contenedorDinamico"></div>
 
       <div class="ayuda">
         <a href="tel:+5112191919">¿Problemas? Llamar a Central Sanitas · 219-1919</a>
       </div>
-      <div class="ayuda" style="margin-top:12px">
-        <button class="btn-hist" id="btnRecargar" style="background:#fff;color:var(--azul-claro);border:1px solid var(--borde)">🔄 Actualizar app</button>
-        <div style="font-size:11px;color:var(--texto-mute);margin-top:6px">Versión <span id="txtVersion"></span></div>
+      <div class="ayuda" style="margin-top:16px">
+        <button class="btn-hist" id="btnRecargar" style="background:#fff;color:var(--azul-claro);border:2px solid var(--borde)">🔄 Actualizar app</button>
+        <div style="font-size:16px;color:var(--texto-mute);margin-top:8px">Versión <span id="txtVersion"></span></div>
       </div>
-      <div class="ayuda" style="margin-top:8px">
-        <span style="font-size:11.5px;color:var(--texto-mute)">📍 Mientras estés conectado, Sanitas y tu empresa (si perteneces a una) pueden ver tu ubicación para coordinar los servicios. Al desconectarte, deja de compartirse.</span>
+      <div class="ayuda" style="margin-top:12px">
+        <span style="font-size:16px;color:var(--texto-mute)">📍 Mientras esté disponible, Sanitas y su empresa pueden ver su ubicación para coordinar los servicios. Al ponerse no disponible, deja de compartirse.</span>
       </div>
     </main>
   </div>
 
 </div>
 
-<div class="modal-fondo" id="modalAviso">
-  <div class="modal-hist">
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <b style="font-size:16px;color:var(--azul)">Informar al cliente</b>
-      <button id="btnCerrarAviso" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button>
-    </div>
-    <div style="font-size:12.5px;color:var(--texto-mute);margin-top:4px">Lo verán el cliente en su seguimiento y el monitor de Sanitas.</div>
-    <div id="opcionesAviso"></div>
-    <textarea id="avisoTexto" rows="2" maxlength="140" placeholder="Mensaje (opcional, máx. 140 caracteres)"></textarea>
-    <div id="avisoError" style="color:var(--rojo);font-size:13px;margin-top:6px;min-height:16px"></div>
-    <button class="btn-avanzar" id="btnEnviarAviso" style="width:100%;margin-top:8px">Enviar aviso</button>
+<!-- Vincular el celular (solo app Android): usuario y clave una sola vez -->
+<div id="pantallaVinculo">
+  <div class="v-card">
+    <h1>Vincular este celular</h1>
+    <p>Escriba su usuario y su clave. Solo se pide esta vez: después la app se abre sola.</p>
+    <form id="vForm" autocomplete="off">
+      <input id="vUsuario" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Usuario">
+      <input id="vClave" type="password" autocomplete="current-password" placeholder="Clave">
+      <button type="button" class="v-ver" id="vVer">👁 Ver clave</button>
+      <button type="submit" class="v-btn" id="vBtn">VINCULAR</button>
+    </form>
+    <div class="v-err" id="vErr"></div>
   </div>
 </div>
 
-<div class="modal-fondo" id="modalHist">
+<div id="pantallaConectando">
+  <div class="v-card"><h1>Conectando…</h1><p>Un momento, por favor.</p></div>
+</div>
+
+<div class="modal-fondo" id="modalAviso">
   <div class="modal-hist">
     <div style="display:flex;justify-content:space-between;align-items:center">
-      <b style="font-size:16px;color:var(--azul)">Mis servicios</b>
-      <button id="btnCerrarHist" style="border:none;background:none;font-size:20px;cursor:pointer">✕</button>
+      <b style="font-size:27px;color:var(--azul)">Informar al cliente</b>
+      <button id="btnCerrarAviso" style="border:none;background:none;font-size:34px;cursor:pointer;padding:6px 12px" aria-label="Cerrar">✕</button>
     </div>
-    <div class="chips">
-      <button data-r="hoy">Hoy</button><button data-r="mes">Este mes</button><button data-r="mesant">Mes anterior</button>
-    </div>
-    <div class="fila-fechas">
-      <input type="date" id="hDesde"><input type="date" id="hHasta">
-      <button class="btn-hist" id="btnConsultarHist">Ver</button>
-    </div>
-    <div class="totales">
-      <div><b id="hTotal">0</b>Total</div><div><b id="hMad">0</b>Médico</div><div><b id="hAmb">0</b>Ambulancia</div>
-    </div>
-    <b style="font-size:13px">Por día</b>
-    <table class="hist"><tbody id="hDias"></tbody></table>
-    <b style="font-size:13px;display:block;margin-top:12px">Detalle</b>
-    <table class="hist"><tbody id="hDetalle"></tbody></table>
+    <div style="font-size:19px;color:var(--texto-mute);margin-top:6px">Lo verán el cliente en su seguimiento y el monitor de Sanitas.</div>
+    <div id="opcionesAviso"></div>
+    <textarea id="avisoTexto" rows="2" maxlength="140" placeholder="Mensaje (opcional, máx. 140 caracteres)"></textarea>
+    <div id="avisoError" style="color:var(--rojo);font-size:20px;margin-top:8px;min-height:22px"></div>
+    <button class="btn-avanzar" id="btnEnviarAviso" style="width:100%;margin-top:8px">Enviar aviso</button>
   </div>
 </div>
 
@@ -306,7 +359,7 @@
    CONFIG
    ========================================================= */
 const API_BASE = window.location.origin;
-const APP_VERSION = "2026-10-29.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
+const APP_VERSION = "2026-11-24.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
 const POLL_INTERVAL_MS = 8000;
 const UBICACION_INTERVAL_ACTIVO_MS = 10000;   // mientras está disponible: cada 10 s
 
@@ -343,9 +396,15 @@ function esc(s){
    TOGGLE DISPONIBILIDAD
    ========================================================= */
 let disponible = false;
+let cambiandoDisp = false;
 
 document.getElementById("toggleDisponible").addEventListener("click", async () => {
+  if (cambiandoDisp) return;
   const nuevoEstado = disponible ? "desconectado" : "disponible";
+  const btn = document.getElementById("toggleDisponible");
+  cambiandoDisp = true;
+  btn.disabled = true;
+  document.getElementById("subtextoEstado").textContent = "Un momento…";
   try {
     const res = await MadAuth.fetch(`${API_BASE}/proveedores/${proveedorId}/disponibilidad`, {
       method: "POST",
@@ -358,17 +417,37 @@ document.getElementById("toggleDisponible").addEventListener("click", async () =
     if (nuevoEstado === "disponible") enviarUbicacionActual();   // primera posición ya, sin esperar el intervalo
   } catch (e) {
     marcarConexion(false);
+    pintarPanelDisp();
+  } finally {
+    cambiandoDisp = false;
+    btn.disabled = false;
   }
 });
+
+/* Panel grande: estado actual + un solo botón para cambiarlo */
+function pintarPanelDisp() {
+  const btn = document.getElementById("toggleDisponible");
+  const txt = document.getElementById("textoEstado");
+  const sub = document.getElementById("subtextoEstado");
+  if (disponible) {
+    txt.textContent = "ESTÁ DISPONIBLE";
+    txt.className = "estado-grande on";
+    sub.textContent = "Recibirá solicitudes de servicio.";
+    btn.textContent = "PONERME NO DISPONIBLE";
+    btn.className = "btn-disp poner-off";
+  } else {
+    txt.textContent = "NO ESTÁ DISPONIBLE";
+    txt.className = "estado-grande off";
+    sub.textContent = "No recibirá solicitudes.";
+    btn.textContent = "PONERME DISPONIBLE";
+    btn.className = "btn-disp poner-on";
+  }
+}
 
 function aplicarDisponibilidad(activo) {
   const cambio = disponible !== activo;
   disponible = activo;
-  const toggle = document.getElementById("toggleDisponible");
-  const etiqueta = document.getElementById("etiquetaDisp");
-  toggle.classList.toggle("activo", activo);
-  etiqueta.textContent = activo ? "Disponible" : "Desconectado";
-  etiqueta.className = "etiqueta " + (activo ? "on" : "off");
+  pintarPanelDisp();
   if (cambio) {
     gestionarEnvioUbicacion();
     activo ? pedirWakeLock() : soltarWakeLock();
@@ -381,7 +460,6 @@ function aplicarDisponibilidad(activo) {
    ========================================================= */
 function iniciarApp() {
   sincronizarPush(false);
-  cargarResumenRapido();
   consultarEstadoActual();
   setInterval(consultarEstadoActual, POLL_INTERVAL_MS);
   iniciarGeolocalizacion();
@@ -441,7 +519,8 @@ function renderContenido(data) {
   ultimaFirma = firma;
 
   const cont = document.getElementById("contenedorDinamico");
-  if (mapaEspera) { mapaEspera.remove(); mapaEspera = null; markerEspera = null; }
+  // Con una oferta o un servicio en curso no se puede cambiar la disponibilidad: se oculta el panel grande
+  document.getElementById("panelDisp").style.display = (data.oferta_pendiente || data.servicio_activo) ? "none" : "block";
 
   if (data.oferta_pendiente) {
     try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) {}
@@ -468,51 +547,15 @@ function renderContenido(data) {
   }
 
   cont.innerHTML = renderVacio(disponible);
-  inicializarMapaEspera();
 }
 
 function renderVacio(estaDisponible) {
-  if (!estaDisponible) {
-    return `
-      <div class="card vacio desconectado">
-        <div class="icono">💤</div>
-        <p>Estás desconectado.<br>Activa tu disponibilidad para recibir solicitudes.</p>
-      </div>`;
-  }
+  if (!estaDisponible) return "";
   return `
-    <div class="card">
-      <div id="mapaEspera"></div>
-      <div class="espera-txt">📡 Esperando nuevas solicitudes cerca de ti…</div>
+    <div class="card vacio">
+      <div class="icono">📡</div>
+      <p>Esperando solicitudes.<br>Le avisaremos cuando llegue una.</p>
     </div>`;
-}
-
-/* Mapa mientras espera: muestra su propia posición. Los mosaicos los baja el celular directo de OpenStreetMap
-   (no pasan por nuestro servidor); no se consulta ninguna API adicional. */
-let mapaEspera = null, markerEspera = null;
-
-function inicializarMapaEspera() {
-  const el = document.getElementById("mapaEspera");
-  if (!el) return;
-  const centro = ultimaPosicion ? [ultimaPosicion.lat, ultimaPosicion.lng] : [-12.0464, -77.0428];
-  mapaEspera = L.map("mapaEspera", { zoomControl: false }).setView(centro, ultimaPosicion ? 15 : 11);
-  mapaEspera.attributionControl.setPrefix(false);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(mapaEspera);
-  markerEspera = null;
-  pintarPosicionEspera();
-}
-
-function pintarPosicionEspera() {
-  if (!mapaEspera || !ultimaPosicion) return;
-  const pos = [ultimaPosicion.lat, ultimaPosicion.lng];
-  if (!markerEspera) {
-    markerEspera = L.marker(pos, { icon: L.divIcon({
-      className: "", iconSize: [18, 18],
-      html: '<div style="width:18px;height:18px;border-radius:50%;background:#00A9B7;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,169,183,.6);"></div>',
-    }) }).addTo(mapaEspera);
-    mapaEspera.setView(pos, 15);
-  } else {
-    markerEspera.setLatLng(pos);
-  }
 }
 
 function renderOferta(oferta) {
@@ -631,7 +674,6 @@ async function responderOferta(ofertaId, aceptar) {
   }
   ultimaFirma = null;
   consultarEstadoActual();
-  cargarResumenRapido();
 }
 
 /* ── Avisos del doctor al cliente y al monitor ── */
@@ -697,7 +739,6 @@ async function avanzarPaso(solicitudId, estadoActual) {
   }
   ultimaFirma = null;
   consultarEstadoActual();
-  cargarResumenRapido();
 }
 
 /* =========================================================
@@ -716,7 +757,6 @@ function iniciarGeolocalizacion() {
       permisoDenegado = false;
       ultimaPosicion = { lat: pos.coords.latitude, lng: pos.coords.longitude, t: Date.now() };
       dibujarPosicionProveedorEnMapa();
-      pintarPosicionEspera();
       actualizarAvisos();
     },
     (err) => { if (err.code === 1) permisoDenegado = true; actualizarAvisos(); },
@@ -805,55 +845,6 @@ document.addEventListener('visibilitychange', () => {
 });
 
 /* =========================================================
-   MIS SERVICIOS (hoy, mes y rango de fechas)
-   ========================================================= */
-const p2 = n => String(n).padStart(2, '0');
-const fechaISO = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const fechaCorta = iso => { const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; };
-
-async function cargarResumenRapido() {
-  try {
-    const r = await MadAuth.fetch(`${API_BASE}/proveedores/${proveedorId}/estadisticas`);
-    const d = await r.json();
-    document.getElementById('rHoy').textContent = d.hoy;
-    document.getElementById('rMes').textContent = d.mes;
-  } catch (e) {}
-}
-
-function fijarRango(tipo) {
-  const h = new Date();
-  let desde = h, hasta = h;
-  if (tipo === 'mes') desde = new Date(h.getFullYear(), h.getMonth(), 1);
-  if (tipo === 'mesant') { desde = new Date(h.getFullYear(), h.getMonth() - 1, 1); hasta = new Date(h.getFullYear(), h.getMonth(), 0); }
-  document.getElementById('hDesde').value = fechaISO(desde);
-  document.getElementById('hHasta').value = fechaISO(hasta);
-  consultarHistorial();
-}
-
-async function consultarHistorial() {
-  const desde = document.getElementById('hDesde').value, hasta = document.getElementById('hHasta').value;
-  const r = await MadAuth.fetch(`${API_BASE}/proveedores/${proveedorId}/estadisticas?desde=${desde}&hasta=${hasta}`);
-  const d = await r.json();
-  document.getElementById('hTotal').textContent = d.rango;
-  document.getElementById('hMad').textContent = d.rango_mad;
-  document.getElementById('hAmb').textContent = d.rango_ambulancia;
-  document.getElementById('hDias').innerHTML = d.por_dia.length
-    ? d.por_dia.map(x => `<tr><td>${fechaCorta(x.fecha)}</td><td><b>${x.total}</b></td><td style="color:var(--texto-mute)">${x.mad} méd. · ${x.ambulancia} amb.</td></tr>`).join('')
-    : '<tr><td style="color:var(--texto-mute)">Sin servicios en este rango</td></tr>';
-  document.getElementById('hDetalle').innerHTML = d.servicios.map(s =>
-    `<tr><td>${new Date(s.finalizado_en).toLocaleString('es-PE', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' })}</td>
-     <td>${s.tipo === 'AMBULANCIA' ? 'Ambulancia' : 'Médico'}</td><td>${esc(s.distrito || '')}</td></tr>`).join('');
-}
-
-document.getElementById('btnHistorial').onclick = () => {
-  document.getElementById('modalHist').style.display = 'flex';
-  fijarRango('mes');
-};
-document.getElementById('btnCerrarHist').onclick = () => { document.getElementById('modalHist').style.display = 'none'; };
-document.getElementById('btnConsultarHist').onclick = consultarHistorial;
-document.querySelectorAll('.chips button').forEach(b => b.onclick = () => fijarRango(b.dataset.r));
-
-/* =========================================================
    AVISOS PUSH (notificación en el celular aunque la app esté minimizada)
    ========================================================= */
 let pushEndpoint = null;
@@ -888,6 +879,7 @@ function pintarAvisos(estado, extra) {
 }
 
 async function sincronizarPush(pedirPermiso) {
+  if (NATIVO) { pintarAvisos('oculto'); return; }          // la app Android avisa con su propio servicio, sin push web
   if (!pushSoportado()) { pintarAvisos(esIOS && !estaInstalada() ? 'ios' : 'oculto'); return; }
   if (esIOS && !estaInstalada()) { pintarAvisos('ios'); return; }
   if (Notification.permission === 'denied') { pintarAvisos('bloqueado'); return; }
@@ -942,37 +934,6 @@ async function darDeBajaPush() {
   } catch (e) {}
 }
 
-/* Ingreso con huella (solo dentro de la app Android v1.3+) */
-(function () {
-  if (!NATIVO || !window.MadAuth || !MadAuth.huella) return;
-  const card = document.getElementById('cardHuella'), txt = document.getElementById('txtHuella'),
-        btn = document.getElementById('btnHuella'), err = document.getElementById('errHuella');
-  function pintar() {
-    const e = MadAuth.huella.estado();
-    err.textContent = '';
-    if (e === 'activo') {
-      card.style.display = 'block';
-      txt.textContent = 'Activado: al abrir la app puedes entrar con la huella de tu celular.';
-      btn.textContent = 'Desactivar'; btn.onclick = () => { MadAuth.huella.desactivar(); pintar(); };
-    } else if (e === 'ok') {
-      card.style.display = 'block';
-      txt.textContent = 'Entra a la app con tu huella, sin escribir usuario ni clave.';
-      btn.textContent = 'Activar';
-      btn.onclick = async () => {
-        btn.disabled = true;
-        const r = await MadAuth.huella.activar();
-        btn.disabled = false;
-        if (r.ok) pintar(); else err.textContent = r.msg;
-      };
-    } else if (e === 'no_enrolado') {
-      card.style.display = 'block';
-      txt.textContent = 'Para usar tu huella, primero regístrala en los ajustes de seguridad del celular.';
-      btn.style.display = 'none';
-    }
-  }
-  pintar();
-})();
-
 /* =========================================================
    PWA: registro e instalación
    ========================================================= */
@@ -1000,16 +961,93 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/proveedor-s
 })();
 
 /* =========================================================
-   LOGIN (clave + Google Authenticator)
+   ACCESO
+   - App Android del doctor (celular de la empresa): usuario y clave SOLO la primera vez, para vincular el celular.
+     Después la app abre sola. Si el monitor o la empresa restablecen la clave del doctor, el celular se desvincula
+     y vuelve a pedir usuario y clave.
+   - Navegador / PWA: usuario + clave + Google Authenticator (mad_auth.js), como antes.
    ========================================================= */
+const TOKEN_KEY = 'mad_token';                 // el mismo que usa mad_auth.js
+const tokenGuardado = () => { try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; } };
+const guardarToken = (t) => { try { localStorage.setItem(TOKEN_KEY, t); } catch (e) {} };
+const borrarToken = () => { try { localStorage.removeItem(TOKEN_KEY); } catch (e) {} };
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ¿Este celular ya está vinculado? El token solo se borra si el servidor dice 401 (ya no vale).
+   Sin internet o con el servidor ocupado se reintenta: nunca se pide vincular de nuevo por un fallo de conexión. */
+async function sesionVinculada() {
+  const conectando = document.getElementById('pantallaConectando');
+  try {
+    while (tokenGuardado()) {
+      try {
+        const res = await fetch('/mad/auth/yo', { headers: { Authorization: 'Bearer ' + tokenGuardado() }, cache: 'no-store' });
+        if (res.status === 401) { borrarToken(); return null; }
+        if (res.ok) {
+          const d = await res.json();
+          if (d.rol === 'proveedor' && d.proveedor_id) return d;
+          borrarToken(); return null;
+        }
+      } catch (e) { /* sin conexión: reintenta */ }
+      conectando.style.display = 'flex';
+      await esperar(4000);
+    }
+    return null;
+  } finally {
+    conectando.style.display = 'none';
+  }
+}
+
+function pedirVinculo(mensaje) {
+  return new Promise((resolve) => {
+    const pantalla = document.getElementById('pantallaVinculo');
+    const u = document.getElementById('vUsuario'), p = document.getElementById('vClave');
+    const err = document.getElementById('vErr'), btn = document.getElementById('vBtn');
+    pantalla.style.display = 'flex';
+    err.textContent = mensaje || '';
+    document.getElementById('vVer').onclick = () => {
+      const oculto = p.type === 'password';
+      p.type = oculto ? 'text' : 'password';
+      document.getElementById('vVer').textContent = oculto ? '🙈 Ocultar clave' : '👁 Ver clave';
+    };
+    document.getElementById('vForm').onsubmit = async (e) => {
+      e.preventDefault();
+      btn.disabled = true; err.textContent = '';
+      try {
+        const res = await fetch('/mad/auth/vincular', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ usuario: u.value, password: p.value, etiqueta: navigator.userAgent }),
+        });
+        let d = {};
+        try { d = await res.json(); } catch (x) {}
+        if (!res.ok) { err.textContent = d.error || 'No se pudo vincular. Intente de nuevo.'; return; }
+        guardarToken(d.token);
+        p.value = '';
+        pantalla.style.display = 'none';
+        resolve(d.usuario);
+      } catch (x) {
+        err.textContent = 'Sin conexión. Revise el internet e intente de nuevo.';
+      } finally { btn.disabled = false; }
+    };
+  });
+}
+
 (async () => {
-  const sesion = await MadAuth.iniciar({ rol: 'proveedor', titulo: 'Panel de Proveedor' });
+  let sesion;
+  if (NATIVO) {
+    sesion = await sesionVinculada();
+    if (!sesion) sesion = await pedirVinculo();
+  } else {
+    sesion = await MadAuth.iniciar({ rol: 'proveedor', titulo: 'Panel de Proveedor' });
+  }
   const volver = new URLSearchParams(location.search).get('volver');
   if (volver && volver.startsWith('/oferta/')) { location.href = volver; return; }
   proveedorId = sesion.proveedor_id;
   document.getElementById('nombreProveedor').textContent = sesion.nombre;
   document.getElementById('appPrincipal').style.display = 'flex';
-  document.getElementById('btnSalir').onclick = async () => { await darDeBajaPush(); MadAuth.cerrarSesion(); };
+  const btnSalir = document.getElementById('btnSalir');
+  if (NATIVO) btnSalir.style.display = 'none';          // el celular de la empresa queda vinculado: no hay "Salir"
+  else btnSalir.onclick = async () => { await darDeBajaPush(); MadAuth.cerrarSesion(); };
+  pintarPanelDisp();
   iniciarApp();
 })();
 </script>

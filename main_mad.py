@@ -74,7 +74,7 @@ RADIO_MAXIMO_METROS = 40000     # radios de búsqueda: 5, 12.5, 20, 27.5, 35 y 4
 ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS = 45   # menor que el intervalo del scheduler (60 s)
 MAD_ALERTA_CELULARES = [c.strip() for c in os.environ.get("MAD_ALERTA_CELULARES", "").split(",") if c.strip()]
 # Cambiar este valor (y APP_VERSION en proveedor.html) cada vez que se publique una versión nueva del panel
-MAD_APP_VERSION = "2026-10-29.1"
+MAD_APP_VERSION = "2026-12-03.1"
 # Ubicación vieja tolerada: un doctor "disponible" recibe ofertas según su ÚLTIMA posición conocida mientras
 # no pase de este tiempo; pasado esto se desconecta solo. Con avisos push el doctor no necesita tener la app abierta.
 MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.0")      # versión vigente de la app Android (APK)
@@ -108,6 +108,22 @@ MOTIVOS_LIBERACION = {
     "otro":            "Otro motivo",
 }
 ESTADOS_LIBERABLES = ("asignado", "en_camino", "llego")
+
+# Cancelación manual desde el monitor (solo solicitudes que todavía no tienen doctor asignado)
+MOTIVOS_CANCELACION_MONITOR = {
+    "demora":    "La búsqueda tardó demasiado",
+    "cliente":   "El cliente pidió cancelar",
+    "duplicado": "Solicitud duplicada",
+    "error":     "Solicitud creada por error",
+    "otro_medio": "El cliente se atendió por otro medio",
+    "otro":      "Otro motivo",
+}
+# Sin doctor (programada, buscando, sin cobertura) o con doctor que aún no empezó a atender (asignado, en camino, llegó).
+# 'en_atencion' no se cancela: el doctor debe finalizar el servicio.
+ESTADOS_CANCELABLES_MONITOR = ("programada", "buscando_proveedor", "sin_cobertura", "asignado", "en_camino", "llego")
+
+# Alerta de demora: minutos buscando doctor tras los cuales el monitor resalta la solicitud y coordinación recibe un WhatsApp
+MAD_ALERTA_DEMORA_MIN = int(os.environ.get("MAD_ALERTA_DEMORA_MIN", "10"))
 MAD_LIB_ALERTA_7D = 2
 MAD_LIB_ALERTA_30D = 4
 
@@ -127,6 +143,9 @@ ESTADOS_REPROGRAMABLES = ("programada", "buscando_proveedor", "asignado")
 
 # Sesiones y seguridad
 MAD_SESION_HORAS = 12
+# Celular vinculado (app Android del doctor): sesión larga que se renueva sola con el uso.
+# Se anula con "restablecer clave" (monitor o empresa) o al desactivar al doctor.
+MAD_VINCULO_DIAS = int(os.environ.get("MAD_VINCULO_DIAS", "365"))
 MAD_PARCIAL_MINUTOS = 5
 MAD_MAX_INTENTOS = 5
 MAD_BLOQUEO_MINUTOS = 15
@@ -136,6 +155,9 @@ MAD_TOTP_EMISOR = "Sanitas MAD"
 MAD_MAX_DOCTORES_EMPRESA = 50
 MAD_MAX_USUARIOS_EMPRESA = 5
 MAD_UBICACION_MAX_MIN = 30
+# Llegada automática: si el doctor ('en_camino') reporta dos posiciones seguidas a menos de estos metros del punto del
+# cliente, el servicio pasa solo a 'llego'. 0 la desactiva.
+MAD_LLEGADA_AUTO_METROS = int(os.environ.get("MAD_LLEGADA_AUTO_METROS", "100"))
 MAD_EXCEL_MAX_FILAS = 20000
 
 # Día (hora de Lima) en que se finalizó el servicio.
@@ -468,6 +490,58 @@ def handle_mad_login(request):
 
     siguiente = "cambiar_password" if debe_cambiar else ("totp" if totp_activo else "enrolar_totp")
     return _mad_json({"token_parcial": token, "siguiente": siguiente, "dispositivo_invalido": dispositivo_invalido})
+
+
+# ── Vincular el celular del doctor (app Android) ──
+# Usuario + clave UNA sola vez, sin Google Authenticator: sirve para registrar a qué doctor y empresa pertenece el
+# celular. Entrega una sesión larga (MAD_VINCULO_DIAS) que se renueva sola mientras se usa. Cada doctor tiene un solo
+# celular vinculado: vincular de nuevo anula las sesiones anteriores. El monitor o la empresa lo desvinculan con
+# "restablecer clave" (revoca todas las sesiones) o al desactivar al doctor. Reutiliza el bloqueo por intentos fallidos.
+@con_log_errores
+def handle_mad_vincular(request):
+    data = request.get_json(force=True, silent=True) or {}
+    usuario = (data.get("usuario") or "").strip().lower()
+    password = data.get("password") or ""
+    etiqueta = str(data.get("etiqueta") or "")[:120]
+    if not usuario or not password:
+        return _mad_json({"error": "Usuario y clave son obligatorios"}, 400)
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT id, password_hash, activo, COALESCE(bloqueado_hasta > NOW(), FALSE), rol, proveedor_id, nombre
+            FROM mad_usuarios WHERE usuario = %s
+            FOR UPDATE
+        """, (usuario,))
+        r = cur.fetchone()
+        if not r or not r[2]:
+            _mad_check_password(password, None)
+            return _mad_json({"error": "Usuario o clave incorrectos"}, 401)
+
+        uid, phash, _, bloqueado, rol, proveedor_id, nombre = r
+        if bloqueado:
+            return _mad_json({"error": _MSG_BLOQUEO}, 423)
+        if not _mad_check_password(password, phash):
+            _mad_registrar_fallo(cur, uid)
+            conn.commit()
+            return _mad_json({"error": "Usuario o clave incorrectos"}, 401)
+        if rol != "proveedor" or not proveedor_id:
+            return _mad_json({"error": "Este usuario no es un doctor"}, 403)
+
+        cur.execute("UPDATE mad_sesiones SET revocado = TRUE WHERE usuario_id = %s AND NOT revocado", (uid,))
+        token = secrets.token_urlsafe(32)
+        cur.execute("""
+            INSERT INTO mad_sesiones (token_hash, usuario_id, tipo, expira_en)
+            VALUES (%s, %s, 'completa', NOW() + %s)
+        """, (_mad_hash_token(token), uid, timedelta(days=MAD_VINCULO_DIAS)))
+        cur.execute("""UPDATE mad_usuarios SET intentos_fallidos = 0, bloqueado_hasta = NULL, ultimo_login = NOW()
+                       WHERE id = %s""", (uid,))
+        _mad_audit(cur, uid, "vincular_celular", f"usuario:{uid}", {"equipo": etiqueta})
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"token": token, "siguiente": "ok", "dias": MAD_VINCULO_DIAS, "usuario": {
+        "nombre": nombre, "usuario": usuario, "rol": rol, "proveedor_id": proveedor_id}})
 
 
 # ── Ingreso con huella (solo doctores, app Android) ──
@@ -1328,13 +1402,39 @@ def buscar_y_ofrecer_proveedor(solicitud_id, radio_metros=None):
             conn.rollback()
             return {'status': 'ya_ofrecido'}
 
+        dcfg = _despacho_cfg_tipado()
+        if not dcfg["automatico"]:
+            conn.rollback()      # despacho apagado: la solicitud queda esperando al monitor
+            return {'status': 'manual'}
+
         cur.execute("UPDATE solicitudes SET ultima_busqueda_en = %s WHERE id = %s", (ahora, solicitud_id))
 
+        if dcfg["reparto"] == "proporcional":
+            # Menor (servicios recientes + ofertas en curso + 1) / peso gana: con pesos 60/30/10 los servicios se
+            # reparten ~6/3/1. Solo cuentan los últimos MAD_REPARTO_VENTANA servicios del tipo, para que una empresa
+            # nueva no reciba todo hasta "ponerse al día". Empate: mayor peso, luego la más cercana.
+            orden = "((COALESCE(rc.n, 0) + COALESCE(pc.n, 0) + 1)::float / pr.peso) ASC, pr.peso DESC, distancia ASC"
+        else:
+            orden = "pr.peso DESC, distancia ASC"
+
         cur.execute(f"""
+            WITH reciente AS (
+                SELECT empresa_id FROM solicitudes
+                WHERE tipo_servicio = %s AND empresa_id IS NOT NULL AND id <> %s
+                ORDER BY id DESC LIMIT {MAD_REPARTO_VENTANA}
+            ), rc AS (SELECT empresa_id, COUNT(*) AS n FROM reciente GROUP BY empresa_id),
+            pc AS (
+                SELECT oe.empresa_id, COUNT(*) AS n FROM solicitudes_ofertas_empresa oe
+                JOIN solicitudes s2 ON s2.id = oe.solicitud_id
+                WHERE oe.estado = 'pendiente' AND s2.tipo_servicio = %s AND oe.solicitud_id <> %s
+                GROUP BY oe.empresa_id
+            )
             SELECT e.id, e.nombre, e.celular_alertas, pr.peso,
                    MIN(ST_Distance(pe.ubicacion, %s::geography)) AS distancia
             FROM mad_empresas e
             JOIN mad_empresas_prioridad pr ON pr.empresa_id = e.id AND pr.tipo_servicio = %s AND pr.peso > 0
+            LEFT JOIN rc ON rc.empresa_id = e.id
+            LEFT JOIN pc ON pc.empresa_id = e.id
             JOIN proveedores p ON p.empresa_id = e.id AND p.tipo_servicio IN (%s, 'AMBOS')
             JOIN mad_usuarios u ON u.proveedor_id = p.id AND u.activo
             JOIN proveedores_estado pe ON pe.proveedor_id = p.id
@@ -1345,10 +1445,11 @@ def buscar_y_ofrecer_proveedor(solicitud_id, radio_metros=None):
               AND p.id NOT IN (SELECT proveedor_id FROM solicitudes_proveedores_excluidos WHERE solicitud_id = %s)
               AND e.id NOT IN (SELECT empresa_id FROM solicitudes_ofertas_empresa
                                WHERE solicitud_id = %s AND estado IN ('rechazada', 'expirada'))
-            GROUP BY e.id, e.nombre, e.celular_alertas, pr.peso
-            ORDER BY pr.peso DESC, distancia ASC
+            GROUP BY e.id, e.nombre, e.celular_alertas, pr.peso, rc.n, pc.n
+            ORDER BY {orden}
             LIMIT 1
-        """, (origen, tipo_servicio, tipo_servicio, origen, solicitud_id, solicitud_id))
+        """, (tipo_servicio, solicitud_id, tipo_servicio, solicitud_id,
+              origen, tipo_servicio, tipo_servicio, origen, solicitud_id, solicitud_id))
         row = cur.fetchone()
 
         if not row:
@@ -1365,8 +1466,12 @@ def buscar_y_ofrecer_proveedor(solicitud_id, radio_metros=None):
     finally:
         cur.close(); conn.close()
 
-    avisar_empresa_oferta(celular_alertas, tipo_servicio, distrito, programada_para)
-    return {'status': 'ofrecido', 'oferta_empresa_id': oferta_emp_id, 'empresa_id': empresa_id}
+    tomada = False
+    if dcfg["aceptacion_automatica"]:
+        r_ac = aceptar_oferta_empresa(oferta_emp_id, empresa_id, None)
+        tomada = r_ac.get('status') == 'ok'
+    avisar_empresa_oferta(celular_alertas, tipo_servicio, distrito, programada_para, asignada=tomada)
+    return {'status': 'ofrecido', 'oferta_empresa_id': oferta_emp_id, 'empresa_id': empresa_id, 'tomada': tomada}
 
 
 # ═════════════════════════════════════════════════════════════
@@ -1376,15 +1481,66 @@ def buscar_y_ofrecer_proveedor(solicitud_id, radio_metros=None):
 MAD_OFERTA_EMPRESA_SEG = int(os.environ.get("MAD_OFERTA_EMPRESA_SEG", "120"))   # plazo para aceptar o rechazar
 MAD_ASIGNAR_MIN = int(os.environ.get("MAD_ASIGNAR_MIN", "5"))                   # plazo para asignar doctor tras aceptar
 
+# ── Ajustes del despacho, editables desde el monitor (tabla mad_config; si no existe o está vacía rigen estos valores) ──
+#   despacho_automatico   '1' el sistema ofrece solo cada solicitud a una empresa; '0' todo es manual desde el monitor
+#   oferta_empresa_seg    segundos que tiene la empresa para tomar (aceptar) el servicio antes de pasar a la siguiente
+#   asignar_min           minutos que tiene la empresa, tras tomarlo, para asignar doctor antes de pasar a la siguiente
+#   reparto               'proporcional' (más peso = más servicios) o 'estricto' (siempre la de mayor peso primero)
+#   aceptacion_automatica '1' la empresa recibe el servicio ya tomado y solo asigna doctor; '0' debe aceptar
+MAD_CONFIG_DEFECTO = {
+    "despacho_automatico": "1", "oferta_empresa_seg": str(MAD_OFERTA_EMPRESA_SEG), "asignar_min": str(MAD_ASIGNAR_MIN),
+    "reparto": "proporcional", "aceptacion_automatica": "0",
+}
+MAD_REPARTO_VENTANA = 20        # el reparto proporcional mira los últimos N servicios del mismo tipo
+_config_cache = {"t": 0.0, "v": None}
 
-def avisar_empresa_oferta(celular, tipo_servicio, distrito, programada_para=None):
+
+def _config_despacho(forzar=False):
+    """Ajustes vigentes (con caché de 10 s por instancia). Si la lectura falla devuelve los valores por defecto."""
+    ahora = time.time()
+    if not forzar and _config_cache["v"] is not None and ahora - _config_cache["t"] < 10:
+        return dict(_config_cache["v"])
+    cfg = dict(MAD_CONFIG_DEFECTO)
+    try:
+        conn = get_connection(); cur = conn.cursor()
+        try:
+            cur.execute("SELECT clave, valor FROM mad_config WHERE clave = ANY(%s)", (list(MAD_CONFIG_DEFECTO),))
+            for k, v in cur.fetchall():
+                cfg[k] = v
+        finally:
+            cur.close(); conn.close()
+    except Exception as e:
+        logging.warning(f"[MAD] no se pudo leer mad_config, uso valores por defecto: {e}")
+    try:
+        cfg["oferta_empresa_seg"] = str(max(30, min(int(cfg["oferta_empresa_seg"]), 900)))
+        cfg["asignar_min"] = str(max(1, min(int(cfg["asignar_min"]), 60)))
+    except (TypeError, ValueError):
+        cfg["oferta_empresa_seg"] = MAD_CONFIG_DEFECTO["oferta_empresa_seg"]
+        cfg["asignar_min"] = MAD_CONFIG_DEFECTO["asignar_min"]
+    if cfg["reparto"] not in ("proporcional", "estricto"):
+        cfg["reparto"] = "proporcional"
+    _config_cache["t"], _config_cache["v"] = ahora, dict(cfg)
+    return cfg
+
+
+def _despacho_cfg_tipado():
+    c = _config_despacho()
+    return {"automatico": c["despacho_automatico"] == "1", "oferta_seg": int(c["oferta_empresa_seg"]),
+            "asignar_min": int(c["asignar_min"]), "reparto": c["reparto"],
+            "aceptacion_automatica": c["aceptacion_automatica"] == "1"}
+
+
+def avisar_empresa_oferta(celular, tipo_servicio, distrito, programada_para=None, asignada=False):
     numero = _normalizar_celular_pe(celular) if celular else None
     if not numero:
         return
     nombre_serv = "Medico a domicilio" if tipo_servicio == "MAD" else "Ambulancia"
     zona = f" en {distrito.title()}" if distrito else ""
     cuando = f" PROGRAMADA {programada_para.astimezone(LIMA_TZ).strftime('%d/%m %H:%M')}" if programada_para else ""
-    enviar_danaconnect(numero, f"Sanitas: Nueva solicitud{cuando} de {nombre_serv}{zona}. Ingresa a tu portal para aceptarla: {_base_url()}/mad/empresa")
+    if asignada:
+        enviar_danaconnect(numero, f"Sanitas: Se asigno a tu empresa una solicitud{cuando} de {nombre_serv}{zona}. Ingresa a tu portal para asignar un doctor: {_base_url()}/mad/empresa")
+    else:
+        enviar_danaconnect(numero, f"Sanitas: Nueva solicitud{cuando} de {nombre_serv}{zona}. Ingresa a tu portal para aceptarla: {_base_url()}/mad/empresa")
     sms_aviso(numero, "oferta empresa")
 
 
@@ -1497,12 +1653,13 @@ def _vencer_ofertas_empresa():
     """(1) Ofertas a empresa sin respuesta en MAD_OFERTA_EMPRESA_SEG → pasan a la siguiente empresa.
     (2) Servicios aceptados por una empresa que no asignó doctor en MAD_ASIGNAR_MIN → vuelven a la búsqueda."""
     reofrecer = []
+    dcfg = _despacho_cfg_tipado()
     conn = get_connection(); cur = conn.cursor()
     try:
         cur.execute(f"""
             SELECT o.id, o.solicitud_id FROM solicitudes_ofertas_empresa o
             JOIN solicitudes s ON s.id = o.solicitud_id
-            WHERE o.estado = 'pendiente' AND o.ofrecido_en < NOW() - INTERVAL '{MAD_OFERTA_EMPRESA_SEG} seconds'
+            WHERE o.estado = 'pendiente' AND o.ofrecido_en < NOW() - INTERVAL '{dcfg["oferta_seg"]} seconds'
         """)
         for oid, sid in cur.fetchall():
             cur.execute("SELECT estado FROM solicitudes WHERE id = %s FOR UPDATE", (sid,))
@@ -1515,7 +1672,7 @@ def _vencer_ofertas_empresa():
         cur.execute(f"""
             SELECT s.id, s.empresa_id FROM solicitudes s
             WHERE s.estado = 'buscando_proveedor' AND s.empresa_aceptada_en IS NOT NULL
-              AND s.empresa_aceptada_en < NOW() - INTERVAL '{MAD_ASIGNAR_MIN} minutes'
+              AND s.empresa_aceptada_en < NOW() - INTERVAL '{dcfg["asignar_min"]} minutes'
         """)
         for sid, emp in cur.fetchall():
             cur.execute("SELECT estado FROM solicitudes WHERE id = %s FOR UPDATE", (sid,))
@@ -2002,6 +2159,18 @@ def _listar_mensajes_cliente(cur, solicitud_id, limite=10):
     return [{"id": i, "texto": t, "creado_en": _iso(c)} for i, t, c in cur.fetchall()]
 
 
+def _conversacion(cur, solicitud_id, limite=200):
+    """Conversación completa del servicio, en orden: mensajes del cliente y avisos/mensajes del doctor."""
+    cur.execute("""
+        SELECT de, texto, creado_en FROM (
+            SELECT 'cliente' AS de, texto, creado_en FROM solicitudes_mensajes_cliente WHERE solicitud_id = %s
+            UNION ALL
+            SELECT 'doctor' AS de, texto, creado_en FROM solicitudes_novedades WHERE solicitud_id = %s
+        ) t ORDER BY creado_en LIMIT %s
+    """, (solicitud_id, solicitud_id, limite))
+    return [{"de": d, "texto": t, "creado_en": _iso(c)} for d, t, c in cur.fetchall()]
+
+
 @con_log_errores
 def handle_mensaje_cliente(request, tracking_token):
     """El cliente escribe al doctor asignado mientras el servicio está en curso."""
@@ -2228,7 +2397,7 @@ def handle_cambiar_medico_cliente(request, tracking_token):
 
         cur.execute("""
             UPDATE solicitudes
-            SET estado = 'buscando_proveedor', proveedor_id = NULL, empresa_id = NULL, asignado_en = NULL,
+            SET estado = 'buscando_proveedor', busqueda_desde = NOW(), alerta_demora_en = NULL, proveedor_id = NULL, empresa_id = NULL, asignado_en = NULL,
                 en_camino_en = NULL, en_camino_ubicacion = NULL, en_camino_eta_min = NULL, llego_en = NULL,
                 cambios_medico = COALESCE(cambios_medico, 0) + 1,
                 intentos_asignacion = 0, radio_busqueda_metros = 5000, ultima_busqueda_en = NULL
@@ -2426,6 +2595,31 @@ def handle_reprogramar_solicitud_cliente(request, tracking_token):
 # ═════════════════════════════════════════════════════════════
 # PANEL DEL PROVEEDOR
 # ═════════════════════════════════════════════════════════════
+def _llegada_automatica(solicitud_id, proveedor_id, lat, lng):
+    """Segunda señal seguida cerca del cliente: se registra la llegada aunque el doctor olvide marcarla."""
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT estado, proveedor_id,
+                   ST_Distance(ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, origen)
+            FROM solicitudes WHERE id = %s FOR UPDATE
+        """, (lng, lat, solicitud_id))
+        r = cur.fetchone()
+        if not r or r[0] != "en_camino" or r[1] != proveedor_id or r[2] is None or r[2] > MAD_LLEGADA_AUTO_METROS:
+            conn.rollback()
+            return False
+        cur.execute("UPDATE solicitudes SET estado = 'llego', llego_en = NOW() WHERE id = %s", (solicitud_id,))
+        cur.execute("""
+            INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+            VALUES (%s, 'en_camino', 'llego', 'sistema')
+        """, (solicitud_id,))
+        conn.commit()
+        logging.info(f"[MAD] llegada automática servicio={solicitud_id} proveedor={proveedor_id} a {int(r[2])} m")
+        return True
+    finally:
+        cur.close(); conn.close()
+
+
 @con_log_errores
 def handle_actualizar_ubicacion_proveedor(request, proveedor_id):
     try:
@@ -2449,6 +2643,18 @@ def handle_actualizar_ubicacion_proveedor(request, proveedor_id):
                               COALESCE(EXTRACT(EPOCH FROM (NOW() - actualizado_en)), 99999)
                        FROM proveedores_estado WHERE proveedor_id = %s""", (proveedor_id,))
         previo = cur.fetchone()
+        # ¿Ya estaba cerca del cliente en la señal anterior (reciente)? Sirve para la llegada automática
+        cerca_antes = None
+        if MAD_LLEGADA_AUTO_METROS > 0:
+            cur.execute("""
+                SELECT s.id FROM solicitudes s JOIN proveedores_estado pe ON pe.proveedor_id = s.proveedor_id
+                WHERE s.proveedor_id = %s AND s.estado = 'en_camino' AND pe.ubicacion IS NOT NULL
+                  AND ST_Distance(pe.ubicacion, s.origen) <= %s
+                  AND NOW() - pe.actualizado_en < INTERVAL '3 minutes'
+                LIMIT 1
+            """, (proveedor_id, MAD_LLEGADA_AUTO_METROS))
+            r_cerca = cur.fetchone()
+            cerca_antes = r_cerca[0] if r_cerca else None
         cur.execute("""
             UPDATE proveedores_estado
             SET ubicacion = ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
@@ -2460,6 +2666,12 @@ def handle_actualizar_ubicacion_proveedor(request, proveedor_id):
         recien_conectado = bool(previo and previo[0] == 'disponible' and (previo[1] or previo[2] > 90))
     finally:
         cur.close(); conn.close()
+
+    if cerca_antes:
+        try:
+            _llegada_automatica(cerca_antes, proveedor_id, lat, lng)
+        except Exception as e:
+            logging.warning(f"[MAD] llegada automática falló (servicio={cerca_antes}): {e}")
 
     if recien_conectado:
         try:
@@ -2503,6 +2715,18 @@ def handle_estado_actual_proveedor(request, proveedor_id):
     conn = get_connection()
     cur = conn.cursor()
     try:
+        # Celular vinculado: la sesión larga se renueva sola con el uso. Las sesiones normales (12 h) no cumplen la
+        # condición de duración, así que solo se tocan las vinculadas, y solo cuando ya les falta menos de
+        # (MAD_VINCULO_DIAS - 30) días: en la práctica una escritura al mes.
+        tok = _mad_token_de(request)
+        if tok:
+            cur.execute("""
+                UPDATE mad_sesiones SET expira_en = NOW() + %s
+                WHERE token_hash = %s AND tipo = 'completa' AND NOT revocado
+                  AND expira_en > NOW() + INTERVAL '13 hours'
+                  AND expira_en < NOW() + %s
+            """, (timedelta(days=MAD_VINCULO_DIAS), _mad_hash_token(tok), timedelta(days=max(MAD_VINCULO_DIAS - 30, 1))))
+            conn.commit()
         cur.execute("""
             SELECT p.nombre, pe.estado
             FROM proveedores p
@@ -2568,6 +2792,7 @@ def handle_estado_actual_proveedor(request, proveedor_id):
                 "sintomas": p_sintomas, "antecedentes": p_antec, "alergias": p_alergias,
                 "copago_monto": float(p_copago) if p_copago is not None else None, "forma_pago": p_forma,
                 "mensajes_cliente": _listar_mensajes_cliente(cur, sol_id) if estado in ESTADOS_NOVEDAD else [],
+                "conversacion": _conversacion(cur, sol_id, 60),
             }
     finally:
         cur.close(); conn.close()
@@ -2584,8 +2809,9 @@ def handle_estado_actual_proveedor(request, proveedor_id):
 
 
 @con_log_errores
-def handle_actualizar_estado_solicitud(request, solicitud_id, proveedor_id_sesion):
-    """El proveedor sale de la sesión (token), nunca del body."""
+def handle_actualizar_estado_solicitud(request, solicitud_id, proveedor_id_sesion, cambiado_por="proveedor"):
+    """El proveedor sale de la sesión (token), nunca del body. La empresa lo usa para sus doctores
+    (cambiado_por="empresa") después de comprobar que el servicio es de uno de ellos."""
     try:
         solicitud_id = int(solicitud_id)
     except ValueError:
@@ -2634,8 +2860,8 @@ def handle_actualizar_estado_solicitud(request, solicitud_id, proveedor_id_sesio
 
         cur.execute("""
             INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
-            VALUES (%s, %s, %s, 'proveedor')
-        """, (solicitud_id, estado_actual, estado_nuevo))
+            VALUES (%s, %s, %s, %s)
+        """, (solicitud_id, estado_actual, estado_nuevo, cambiado_por))
 
         # ── Datos para calibrar el ETA ──
         if estado_nuevo == "en_camino":
@@ -2721,7 +2947,7 @@ def _reabrir_sin_cobertura(proveedor_id=None):
         for sid in ids:
             cur.execute("""
                 UPDATE solicitudes
-                SET estado = 'buscando_proveedor', intentos_asignacion = 0,
+                SET estado = 'buscando_proveedor', busqueda_desde = NOW(), alerta_demora_en = NULL, intentos_asignacion = 0,
                     radio_busqueda_metros = 5000, ultima_busqueda_en = NULL
                 WHERE id = %s AND estado = 'sin_cobertura' RETURNING id
             """, (sid,))
@@ -2804,6 +3030,8 @@ def _reintentar_solicitudes_sin_oferta():
     """Solicitudes en buscando_proveedor que NO tienen oferta pendiente
     (no había nadie disponible en el último intento). Amplía el radio y
     reintenta; al llegar a MAX_INTENTOS_ASIGNACION, pasan a sin_cobertura."""
+    if not _despacho_cfg_tipado()["automatico"]:
+        return [], []        # despacho manual: el monitor decide; nada pasa solo a sin_cobertura
     limite = datetime.now(LIMA_TZ).replace(tzinfo=None) - timedelta(seconds=ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS)
 
     conn = get_connection(); cur = conn.cursor()
@@ -2863,7 +3091,7 @@ def _activar_programadas():
                 FOR UPDATE SKIP LOCKED
             )
             UPDATE solicitudes s
-            SET estado = 'buscando_proveedor', intentos_asignacion = 0,
+            SET estado = 'buscando_proveedor', busqueda_desde = NOW(), alerta_demora_en = NULL, intentos_asignacion = 0,
                 radio_busqueda_metros = 5000, ultima_busqueda_en = NULL
             FROM vencidas v WHERE s.id = v.id
             RETURNING s.id
@@ -2926,6 +3154,45 @@ def _alertar_cobertura_programadas():
             enviar_danaconnect(numero, texto)
             sms_aviso(numero, "mad alerta cobertura")
     return avisos
+
+
+def _alertar_demora_busquedas():
+    """Avisa por WhatsApp a coordinación (MAD_ALERTA_CELULARES) cuando una solicitud lleva MAD_ALERTA_DEMORA_MIN minutos
+    o más buscando doctor. Una sola vez por búsqueda: alerta_demora_en se rearma cuando la búsqueda se reinicia
+    (reintentar, liberar, cambiar de doctor, activar una programada). Requiere las columnas busqueda_desde y
+    alerta_demora_en de solicitudes (ver el SQL de despliegue). Máximo 10 avisos por pasada."""
+    if not MAD_ALERTA_CELULARES:
+        return []
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            WITH demoradas AS (
+                SELECT id FROM solicitudes
+                WHERE estado = 'buscando_proveedor' AND alerta_demora_en IS NULL
+                  AND COALESCE(busqueda_desde, creado_en) <= NOW() - %s
+                ORDER BY id
+                LIMIT 10
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE solicitudes s
+            SET alerta_demora_en = NOW()
+            FROM demoradas d WHERE s.id = d.id
+            RETURNING s.id, s.tipo_servicio, s.origen_distrito,
+                      EXTRACT(EPOCH FROM (NOW() - COALESCE(s.busqueda_desde, s.creado_en))) / 60
+        """, (timedelta(minutes=MAD_ALERTA_DEMORA_MIN),))
+        filas = cur.fetchall()
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+    for sid, tipo, distrito, minutos in filas:
+        servicio = "MAD" if tipo == "MAD" else "AMBULANCIA"
+        texto = (f"ALERTA MAD: solicitud #{sid} lleva {int(minutos)} min buscando doctor "
+                 f"({servicio}, {(distrito or '').title()}). Revisa el monitor: reintenta o cancela.")
+        for cel in MAD_ALERTA_CELULARES:
+            numero = _normalizar_celular_pe(cel) or cel
+            enviar_danaconnect(numero, texto[:160])
+    return [f[0] for f in filas]
 
 
 @con_log_errores
@@ -3020,7 +3287,15 @@ def handle_revisar_timeouts_ofertas(request):
     # 5) Servicios del call center sin cobertura que ya tienen un doctor conectado a su alcance
     reabiertas = _reabrir_sin_cobertura()
 
+    # 6) Búsquedas que llevan demasiado tiempo: aviso a coordinación (no cancela nada: eso es manual desde el monitor)
+    try:
+        alertas_demora = _alertar_demora_busquedas()
+    except Exception as e:
+        logging.error(f"[MAD] alerta de demora falló: {e}")
+        alertas_demora = []
+
     return (json.dumps({
+        "alertas_demora": len(alertas_demora),
         "reabiertas": reabiertas,
         "ofertas_empresa_vencidas": len(empresas_vencidas),
         "autodesconectados": len(desconectados),
@@ -3084,9 +3359,14 @@ def handle_mad_admin_listar(request):
             SELECT u.id, u.usuario, u.nombre, u.rol, u.proveedor_id, p.telefono, p.tipo_servicio,
                    u.activo, u.totp_activo, u.debe_cambiar_password,
                    COALESCE(u.bloqueado_hasta > NOW(), FALSE), u.ultimo_login,
-                   COALESCE(p.empresa_id, u.empresa_id) AS empresa_id, e.nombre, p.cmp
+                   COALESCE(p.empresa_id, u.empresa_id) AS empresa_id, e.nombre, p.cmp,
+                   EXISTS (SELECT 1 FROM mad_sesiones ms
+                           WHERE ms.usuario_id = u.id AND ms.tipo = 'completa' AND NOT ms.revocado
+                             AND ms.expira_en > NOW() + INTERVAL '2 days') AS vinculado,
+                   pe.estado, ROUND(EXTRACT(EPOCH FROM (NOW() - pe.actualizado_en)) / 60)
             FROM mad_usuarios u
             LEFT JOIN proveedores p ON p.id = u.proveedor_id
+            LEFT JOIN proveedores_estado pe ON pe.proveedor_id = u.proveedor_id
             LEFT JOIN mad_empresas e ON e.id = COALESCE(p.empresa_id, u.empresa_id)
             ORDER BY u.rol, e.nombre NULLS LAST, u.nombre
         """)
@@ -3096,6 +3376,9 @@ def handle_mad_admin_listar(request):
             "debe_cambiar_password": r[9], "bloqueado": r[10],
             "ultimo_login": _iso(r[11]),
             "empresa_id": r[12], "empresa": r[13], "cmp": r[14],
+            # Celular vinculado = sesión larga vigente (las sesiones normales duran horas, la vinculación meses)
+            "vinculado": bool(r[15]) if r[3] == "proveedor" else None,
+            "disponibilidad": r[16], "senal_hace_min": int(r[17]) if r[17] is not None else None,
         } for r in cur.fetchall()]
     finally:
         cur.close(); conn.close()
@@ -3219,6 +3502,47 @@ def handle_mad_admin_reset(request, usuario_id):
         cur.close(); conn.close()
 
     return _mad_json({"ok": True, "usuario": r[0], "password_temporal": temporal})
+
+
+def _desvincular_celular(cur, usuario_id):
+    """Cierra todas las sesiones y huellas del doctor (el celular vuelve a pedir usuario y clave) y lo deja
+    desconectado si estaba disponible. No toca su clave ni su Authenticator. Devuelve (sesiones_cerradas, con_servicio)."""
+    cur.execute("UPDATE mad_sesiones SET revocado = TRUE WHERE usuario_id = %s AND NOT revocado", (usuario_id,))
+    cerradas = cur.rowcount
+    cur.execute("UPDATE mad_dispositivos SET revocado = TRUE WHERE usuario_id = %s AND NOT revocado", (usuario_id,))
+    cur.execute("""
+        UPDATE proveedores_estado SET estado = 'desconectado', actualizado_en = NOW()
+        WHERE estado = 'disponible'
+          AND proveedor_id = (SELECT proveedor_id FROM mad_usuarios WHERE id = %s)
+    """, (usuario_id,))
+    cur.execute("""
+        SELECT EXISTS (SELECT 1 FROM proveedores_estado
+                       WHERE estado IN ('ocupado', 'en_oferta')
+                         AND proveedor_id = (SELECT proveedor_id FROM mad_usuarios WHERE id = %s))
+    """, (usuario_id,))
+    return cerradas, bool(cur.fetchone()[0])
+
+
+@con_log_errores
+def handle_mad_admin_desvincular(request, usuario_id):
+    """El monitor desvincula el celular de un doctor (celular perdido, robado, cambiado o doctor que ya no trabaja ahí)."""
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    if not str(usuario_id).isdigit():
+        return _mad_json({"error": "Usuario inválido"}, 400)
+    uid = int(usuario_id)
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("SELECT 1 FROM mad_usuarios WHERE id = %s AND rol = 'proveedor'", (uid,))
+        if not cur.fetchone():
+            return _mad_json({"error": "Doctor no encontrado"}, 404)
+        cerradas, con_servicio = _desvincular_celular(cur, uid)
+        _mad_audit(cur, s["id"], "desvincular_celular", f"usuario:{uid}")
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"ok": True, "sesiones_cerradas": cerradas, "con_servicio": con_servicio})
 
 
 @con_log_errores
@@ -3522,7 +3846,7 @@ def handle_mad_admin_liberar_servicio(request, solicitud_id):
         # La solicitud vuelve a la búsqueda, sin rastro del viaje anterior
         cur.execute("""
             UPDATE solicitudes
-            SET estado = 'buscando_proveedor', proveedor_id = NULL, empresa_id = NULL, asignado_en = NULL,
+            SET estado = 'buscando_proveedor', busqueda_desde = NOW(), alerta_demora_en = NULL, proveedor_id = NULL, empresa_id = NULL, asignado_en = NULL,
                 en_camino_en = NULL, en_camino_ubicacion = NULL, en_camino_eta_min = NULL, llego_en = NULL,
                 intentos_asignacion = 0, radio_busqueda_metros = 5000, ultima_busqueda_en = NULL
             WHERE id = %s
@@ -3554,6 +3878,99 @@ def handle_mad_admin_liberar_servicio(request, solicitud_id):
 
     resultado = buscar_y_ofrecer_proveedor(sid)
     return _mad_json({"ok": True, "estado": "buscando_proveedor", "busqueda": resultado})
+
+
+@con_log_errores
+def handle_mad_admin_cancelar_solicitud(request, solicitud_id):
+    """Cancelación MANUAL de una solicitud que todavía no tiene doctor (programada, buscando o sin cobertura).
+    Solo coordinadores. Cierra las ofertas pendientes (empresas y doctores) y deja constancia en el historial y
+    en la auditoría. NO avisa al cliente: el monitor decide cómo contactarlo. Un servicio ya asignado a un doctor
+    se maneja con 'liberar'."""
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    if not str(solicitud_id).isdigit():
+        return _mad_json({"error": "Solicitud inválida"}, 400)
+    sid = int(solicitud_id)
+
+    data = request.get_json(force=True, silent=True) or {}
+    motivo = (data.get("motivo") or "").strip()
+    comentario = (data.get("comentario") or "").strip()[:200]
+    if motivo not in MOTIVOS_CANCELACION_MONITOR:
+        return _mad_json({"error": "Selecciona un motivo"}, 400)
+    if motivo == "otro" and not comentario:
+        return _mad_json({"error": "Describe brevemente el motivo"}, 400)
+
+    detalle_cancelacion = f"Monitor: {MOTIVOS_CANCELACION_MONITOR[motivo]}" + (f" — {comentario}" if comentario else "")
+    telefonos_doctores = []
+    doctor_asignado = None
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("SELECT estado, proveedor_id FROM solicitudes WHERE id = %s FOR UPDATE", (sid,))
+        row = cur.fetchone()
+        if not row:
+            return _mad_json({"error": "Solicitud no encontrada"}, 404)
+        estado_anterior, doctor_asignado = row
+        if estado_anterior not in ESTADOS_CANCELABLES_MONITOR:
+            conn.rollback()
+            if estado_anterior == "en_atencion":
+                msg = "El servicio ya está en atención: no se puede cancelar. El doctor debe finalizarlo."
+            else:
+                msg = "Esta solicitud ya no se puede cancelar desde aquí."
+            return _mad_json({"error": msg, "estado": estado_anterior}, 409)
+        con_doctor = estado_anterior in ESTADOS_LIBERABLES      # asignado / en camino / llegó
+
+        # motivo_cancelacion usa una clave que ya existe ('otro'); el detalle real queda en el comentario y en la auditoría
+        cur.execute("""
+            UPDATE solicitudes
+            SET estado = 'cancelado', motivo_cancelacion = 'otro', comentario_cancelacion = %s,
+                cancelado_en = NOW(), cancelado_por = 'coordinador'
+            WHERE id = %s
+        """, (detalle_cancelacion[:300], sid))
+
+        cur.execute("""UPDATE solicitudes_ofertas_empresa SET estado = 'cancelada', respondido_en = NOW()
+                       WHERE solicitud_id = %s AND estado IN ('pendiente', 'aceptada')""", (sid,))
+        cur.execute("""
+            UPDATE solicitudes_ofertas SET estado = 'cancelada', respondido_en = NOW()
+            WHERE solicitud_id = %s AND estado = 'pendiente'
+            RETURNING proveedor_id
+        """, (sid,))
+        proveedores_liberar = {r[0] for r in cur.fetchall()}
+        if con_doctor and doctor_asignado:
+            proveedores_liberar.add(doctor_asignado)           # el doctor asignado también queda libre
+        for pid in proveedores_liberar:
+            cur.execute("""
+                UPDATE proveedores_estado SET estado = 'disponible'
+                WHERE proveedor_id = %s AND estado IN ('en_oferta', 'ocupado')
+            """, (pid,))
+        if proveedores_liberar:
+            cur.execute("SELECT telefono FROM proveedores WHERE id = ANY(%s)", (list(proveedores_liberar),))
+            telefonos_doctores = [r[0] for r in cur.fetchall()]
+
+        cur.execute("""
+            INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+            VALUES (%s, %s, 'cancelado', 'coordinador')
+        """, (sid, estado_anterior))
+        _mad_audit(cur, s["id"], "cancelar_solicitud", f"solicitud:{sid}",
+                   {"motivo": motivo, "comentario": comentario or None, "estado_anterior": estado_anterior,
+                    "proveedor_id": doctor_asignado if con_doctor else None})
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+    # Aviso a doctores con una oferta pendiente o ya asignados (fuera de la transacción). Al cliente no se le avisa.
+    texto_doctor = (f"Sanitas: El servicio #{sid} fue cancelado por coordinacion. NO acudas al domicilio. Ya estas disponible para nuevas solicitudes."
+                    if con_doctor else
+                    f"Sanitas: El servicio #{sid} fue cancelado por coordinacion. Ya estas disponible para nuevas solicitudes.")
+    for tel in telefonos_doctores:
+        numero = _normalizar_celular_pe(tel)
+        if numero:
+            enviar_danaconnect(numero, texto_doctor)
+            sms_aviso(numero, "mad cancelado coordinacion")
+
+    logging.info(f"[MAD] solicitud {sid} cancelada por coordinador {s['id']} ({estado_anterior}, motivo={motivo})")
+    return _mad_json({"ok": True, "estado": "cancelado", "estado_anterior": estado_anterior,
+                      "doctor_avisado": bool(con_doctor and telefonos_doctores)})
 
 
 @con_log_errores
@@ -3639,7 +4056,7 @@ def handle_mad_admin_ofrecer_a_proveedor(request, solicitud_id):
         cur.execute("""UPDATE solicitudes_ofertas_empresa SET estado = 'cancelada', respondido_en = NOW()
                        WHERE solicitud_id = %s AND estado IN ('pendiente', 'aceptada')""", (sid,))
         if estado == "sin_cobertura":
-            cur.execute("""UPDATE solicitudes SET estado = 'buscando_proveedor', intentos_asignacion = 0,
+            cur.execute("""UPDATE solicitudes SET estado = 'buscando_proveedor', busqueda_desde = NOW(), alerta_demora_en = NULL, intentos_asignacion = 0,
                                radio_busqueda_metros = 5000 WHERE id = %s""", (sid,))
             cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
                            VALUES (%s, 'sin_cobertura', 'buscando_proveedor', 'coordinador')""", (sid,))
@@ -3717,7 +4134,7 @@ def handle_mad_admin_activar_programada(request, solicitud_id):
     try:
         cur.execute("""
             UPDATE solicitudes
-            SET estado = 'buscando_proveedor', intentos_asignacion = 0,
+            SET estado = 'buscando_proveedor', busqueda_desde = NOW(), alerta_demora_en = NULL, intentos_asignacion = 0,
                 radio_busqueda_metros = 5000, ultima_busqueda_en = NULL
             WHERE id = %s AND estado IN ('programada', 'sin_cobertura')
             RETURNING id
@@ -3775,7 +4192,8 @@ def handle_mad_monitor_datos(request):
                       AND p3.tipo_servicio IN (s.tipo_servicio, 'AMBOS')
                       AND pe3.ubicacion IS NOT NULL
                       AND pe3.actualizado_en > NOW() - INTERVAL '{MAD_COBERTURA_SENAL_MIN} minutes'
-                      AND ST_DWithin(pe3.ubicacion, s.origen, {RADIO_MAXIMO_METROS})) AS conectados_cerca
+                      AND ST_DWithin(pe3.ubicacion, s.origen, {RADIO_MAXIMO_METROS})) AS conectados_cerca,
+                   COALESCE(s.busqueda_desde, s.creado_en) AS busqueda_desde
             FROM solicitudes s
             LEFT JOIN proveedores p ON p.id = s.proveedor_id
             LEFT JOIN mad_empresas em ON em.id = p.empresa_id
@@ -3797,6 +4215,7 @@ def handle_mad_monitor_datos(request):
                 "direccion": r[5], "distrito": r[6], "referencia": r[7],
                 "lat": r[8], "lng": r[9],
                 "creado_en": _iso(r[10]), "asignado_en": _iso(r[11]),
+                "busqueda_desde": _iso(r[34]),
                 "intentos": r[12] or 0, "radio": r[13],
                 "proveedor_asignado": r[14],
                 "tracking_token": str(r[15]) if r[15] else None,
@@ -3842,6 +4261,8 @@ def handle_mad_monitor_datos(request):
     return (json.dumps({
         "ahora": datetime.now(LIMA_TZ).isoformat(),
         "umbral_senal_min": MAD_AUTODESCONEXION_MIN,
+        "umbral_demora_min": MAD_ALERTA_DEMORA_MIN,
+        "despacho_automatico": _despacho_cfg_tipado()["automatico"],
         "solicitudes": solicitudes,
         "proveedores": proveedores,
     }, ensure_ascii=False, default=str), 200, HEADERS)
@@ -3867,6 +4288,115 @@ def _mad_rango(request):
     if (hasta - desde).days > 366:
         desde = hasta - timedelta(days=366)
     return hoy, desde, hasta
+
+
+# ── Indicadores del monitor ──
+# Solo lectura. Rango por fecha de creación de la solicitud (hora Lima), opcional tipo_servicio (MAD / AMBULANCIA).
+# Los tiempos son medianas y p90 (el promedio se distorsiona con unos pocos casos largos). Se ignoran las solicitudes
+# programadas en los tiempos de asignación (esperan por diseño) y los valores negativos o mayores a 12 h (datos sucios).
+def _min(x):
+    return round(float(x), 1) if x is not None else None
+
+
+@con_log_errores
+def handle_mad_admin_indicadores(request):
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    hoy, desde, hasta = _mad_rango(request)
+    tipo = (request.args.get("tipo") or "").strip().upper()
+    if tipo not in ("MAD", "AMBULANCIA"):
+        tipo = ""
+    filtro = "(s.creado_en AT TIME ZONE 'America/Lima')::date BETWEEN %s AND %s"
+    par = [desde, hasta]
+    if tipo:
+        filtro += " AND s.tipo_servicio = %s"
+        par.append(tipo)
+
+    # minutos entre dos marcas, solo si son coherentes
+    def dur(fin, ini):
+        return (f"CASE WHEN {fin} > {ini} AND {fin} - {ini} < INTERVAL '12 hours' "
+                f"THEN EXTRACT(EPOCH FROM ({fin} - {ini})) / 60.0 END")
+    t_asig = dur("s.asignado_en", "s.creado_en")
+    t_lleg = dur("s.llego_en", "s.asignado_en")
+    t_aten = dur("s.finalizado_en", "s.llego_en")
+
+    def pct(expr, q):
+        return f"percentile_cont({q}) WITHIN GROUP (ORDER BY {expr})"
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute(f"""
+            SELECT COUNT(*),
+                   COUNT(*) FILTER (WHERE s.estado = 'finalizado'),
+                   COUNT(*) FILTER (WHERE s.estado = 'cancelado'),
+                   COUNT(*) FILTER (WHERE s.estado = 'sin_cobertura'),
+                   COUNT(*) FILTER (WHERE s.estado = 'cancelado' AND s.cancelado_por = 'cliente'),
+                   COUNT(*) FILTER (WHERE s.estado = 'cancelado' AND s.cancelado_por = 'coordinador'),
+                   COUNT(*) FILTER (WHERE s.estado IN ('programada', 'buscando_proveedor', 'asignado', 'en_camino', 'llego', 'en_atencion')),
+                   {pct(t_asig, 0.5)} FILTER (WHERE s.programada_para IS NULL), {pct(t_asig, 0.9)} FILTER (WHERE s.programada_para IS NULL),
+                   {pct(t_lleg, 0.5)}, {pct(t_lleg, 0.9)},
+                   {pct(t_aten, 0.5)}, {pct(t_aten, 0.9)}
+            FROM solicitudes s WHERE {filtro}
+        """, par)
+        r = cur.fetchone()
+        resumen = {
+            "total": r[0], "finalizados": r[1], "cancelados": r[2], "sin_cobertura": r[3],
+            "cancel_cliente": r[4], "cancel_monitor": r[5], "abiertos": r[6],
+            "asignar_p50": _min(r[7]), "asignar_p90": _min(r[8]),
+            "llegar_p50": _min(r[9]), "llegar_p90": _min(r[10]),
+            "atender_p50": _min(r[11]), "atender_p90": _min(r[12]),
+        }
+
+        # Motivos: el cliente elige uno; el monitor deja "Monitor: <motivo> — detalle" en el comentario
+        cur.execute(f"""
+            SELECT s.cancelado_por,
+                   CASE WHEN s.cancelado_por = 'coordinador'
+                        THEN COALESCE(NULLIF(split_part(split_part(s.comentario_cancelacion, ' — ', 1), 'Monitor: ', 2), ''), 'Otro motivo')
+                        ELSE COALESCE(s.motivo_cancelacion, 'sin motivo') END AS motivo,
+                   COUNT(*)
+            FROM solicitudes s
+            WHERE s.estado = 'cancelado' AND {filtro}
+            GROUP BY 1, 2 ORDER BY 3 DESC
+        """, par)
+        motivos = [{"quien": q or "otro", "motivo": m, "n": n} for q, m, n in cur.fetchall()]
+
+        cur.execute(f"""
+            SELECT COALESCE(e.nombre, 'Sin empresa'), COUNT(*),
+                   COUNT(*) FILTER (WHERE s.estado = 'finalizado'),
+                   COUNT(*) FILTER (WHERE s.estado = 'cancelado'),
+                   {pct(t_asig, 0.5)} FILTER (WHERE s.programada_para IS NULL),
+                   {pct(t_lleg, 0.5)},
+                   (SELECT COUNT(*) FROM solicitudes_ofertas_empresa o
+                     JOIN solicitudes s2 ON s2.id = o.solicitud_id
+                     WHERE o.empresa_id = s.empresa_id AND {filtro.replace('s.', 's2.')}),
+                   (SELECT COUNT(*) FROM solicitudes_ofertas_empresa o
+                     JOIN solicitudes s2 ON s2.id = o.solicitud_id
+                     WHERE o.empresa_id = s.empresa_id AND o.estado IN ('aceptada', 'asignada') AND {filtro.replace('s.', 's2.')})
+            FROM solicitudes s
+            LEFT JOIN mad_empresas e ON e.id = s.empresa_id
+            WHERE s.empresa_id IS NOT NULL AND {filtro}
+            GROUP BY s.empresa_id, e.nombre ORDER BY 2 DESC
+        """, par + par + par)
+        empresas = [{"empresa": r[0], "total": r[1], "finalizados": r[2], "cancelados": r[3],
+                     "asignar_p50": _min(r[4]), "llegar_p50": _min(r[5]),
+                     "ofertas": r[6], "ofertas_aceptadas": r[7]} for r in cur.fetchall()]
+
+        cur.execute(f"""
+            SELECT EXTRACT(HOUR FROM s.creado_en AT TIME ZONE 'America/Lima')::int,
+                   EXTRACT(ISODOW FROM s.creado_en AT TIME ZONE 'America/Lima')::int, COUNT(*)
+            FROM solicitudes s WHERE {filtro} GROUP BY 1, 2
+        """, par)
+        por_hora = [0] * 24
+        por_dia = [0] * 7          # lunes = 0
+        for h, d, n in cur.fetchall():
+            por_hora[h] += n
+            por_dia[d - 1] += n
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"desde": desde.isoformat(), "hasta": hasta.isoformat(), "tipo": tipo or None,
+                      "resumen": resumen, "motivos": motivos, "empresas": empresas,
+                      "por_hora": por_hora, "por_dia": por_dia})
 
 
 # ── Prioridades de empresas (monitor) ──
@@ -3931,6 +4461,67 @@ def handle_mad_admin_prioridades_guardar(request):
     return _mad_json({"ok": True})
 
 
+@con_log_errores
+def handle_mad_admin_config_despacho_leer(request):
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    c = _config_despacho(forzar=True)
+    return _mad_json({"config": {
+        "despacho_automatico": c["despacho_automatico"] == "1",
+        "oferta_empresa_seg": int(c["oferta_empresa_seg"]), "asignar_min": int(c["asignar_min"]),
+        "reparto": c["reparto"], "aceptacion_automatica": c["aceptacion_automatica"] == "1",
+    }, "limites": {"oferta_empresa_seg": [30, 900], "asignar_min": [1, 60]}})
+
+
+@con_log_errores
+def handle_mad_admin_config_despacho_guardar(request):
+    """Body: {"despacho_automatico": bool, "oferta_empresa_seg": int, "asignar_min": int,
+              "reparto": "proporcional"|"estricto", "aceptacion_automatica": bool} (todos opcionales)."""
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    cambios = {}
+    try:
+        if "despacho_automatico" in data:
+            cambios["despacho_automatico"] = "1" if data["despacho_automatico"] else "0"
+        if "aceptacion_automatica" in data:
+            cambios["aceptacion_automatica"] = "1" if data["aceptacion_automatica"] else "0"
+        if "oferta_empresa_seg" in data:
+            v = int(data["oferta_empresa_seg"])
+            if not 30 <= v <= 900:
+                return _mad_json({"error": "El tiempo para tomar el servicio debe estar entre 30 y 900 segundos"}, 400)
+            cambios["oferta_empresa_seg"] = str(v)
+        if "asignar_min" in data:
+            v = int(data["asignar_min"])
+            if not 1 <= v <= 60:
+                return _mad_json({"error": "El tiempo para asignar doctor debe estar entre 1 y 60 minutos"}, 400)
+            cambios["asignar_min"] = str(v)
+        if "reparto" in data:
+            if data["reparto"] not in ("proporcional", "estricto"):
+                return _mad_json({"error": "Reparto inválido"}, 400)
+            cambios["reparto"] = data["reparto"]
+    except (TypeError, ValueError):
+        return _mad_json({"error": "Valores inválidos"}, 400)
+    if not cambios:
+        return _mad_json({"error": "No hay cambios"}, 400)
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        for k, v in cambios.items():
+            cur.execute("""
+                INSERT INTO mad_config (clave, valor, actualizado_por) VALUES (%s, %s, %s)
+                ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = NOW(), actualizado_por = EXCLUDED.actualizado_por
+            """, (k, v, s["id"]))
+        _mad_audit(cur, s["id"], "config_despacho", "mad_config", cambios)
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    _config_cache["v"] = None
+    return handle_mad_admin_config_despacho_leer(request)
+
+
 # ── Ofertas en el portal de la empresa ──
 @con_log_errores
 def handle_mad_empresa_ofertas(request):
@@ -3938,6 +4529,7 @@ def handle_mad_empresa_ofertas(request):
     if err:
         return err
     eid = s["empresa_id"]
+    dcfg = _despacho_cfg_tipado()
     conn = get_connection(); cur = conn.cursor()
     try:
         # Pendientes de aceptar: solo zona/tipo/distancia (sin datos del paciente)
@@ -3950,7 +4542,7 @@ def handle_mad_empresa_ofertas(request):
             FROM solicitudes_ofertas_empresa o JOIN solicitudes s ON s.id = o.solicitud_id
             WHERE o.empresa_id = %s AND o.estado = 'pendiente' AND s.estado = 'buscando_proveedor'
             ORDER BY o.ofrecido_en
-        """, (MAD_OFERTA_EMPRESA_SEG, eid, eid))
+        """, (dcfg["oferta_seg"], eid, eid))
         pendientes = [{"oferta_id": r[0], "solicitud_id": r[1], "tipo": r[2], "distrito": r[3],
                        "programada_para": r[4].isoformat() if r[4] else None,
                        "segundos_restantes": max(0, r[5] or 0),
@@ -3965,7 +4557,7 @@ def handle_mad_empresa_ofertas(request):
             FROM solicitudes s
             WHERE s.empresa_id = %s AND s.estado = 'buscando_proveedor' AND s.empresa_aceptada_en IS NOT NULL
             ORDER BY s.empresa_aceptada_en
-        """, (MAD_ASIGNAR_MIN, eid))
+        """, (dcfg["asignar_min"], eid))
         por_asignar = []
         for r in cur.fetchall():
             cur.execute("""
@@ -4209,7 +4801,10 @@ def handle_mad_empresa_exportar(request):
         doctores = cur.fetchall()
         cur.execute(f"""
             SELECT s.id, s.finalizado_en, {FECHA_SERVICIO_SQL} AS f,
-                   p.id, p.nombre, s.tipo_servicio, s.origen_distrito
+                   p.id, p.nombre, s.tipo_servicio, s.origen_distrito,
+                   s.creado_en, s.asignado_en, s.en_camino_en, s.llego_en, s.en_camino_eta_min,
+                   EXISTS (SELECT 1 FROM solicitudes_historial_estado h
+                           WHERE h.solicitud_id = s.id AND h.estado_nuevo = 'llego' AND h.cambiado_por = 'sistema')
             FROM solicitudes s
             JOIN proveedores p ON p.id = s.proveedor_id
             WHERE s.estado = 'finalizado' AND s.empresa_id = %s
@@ -4228,7 +4823,18 @@ def handle_mad_empresa_exportar(request):
     nombres = {pid: n for pid, n in doctores}
     por_doctor = {pid: [0, 0] for pid, _ in doctores}     # [MAD, ambulancia]
     por_dia, detalle = {}, []
-    for sid, fin, f, pid, nombre, tipo, distrito in filas:
+    def _lima(t):
+        if t is not None and getattr(t, "tzinfo", None):
+            return t.astimezone(LIMA_TZ).replace(tzinfo=None)
+        return t
+
+    def _min(ini, fin):
+        if ini is None or fin is None:
+            return None
+        m = (fin - ini).total_seconds() / 60.0
+        return round(m, 1) if 0 <= m < 24 * 60 else None
+
+    for sid, fin, f, pid, nombre, tipo, distrito, t_cre, t_asi, t_cam, t_lle, eta, lleg_auto in filas:
         if pid not in vigentes:
             nombre = f"{nombre} (ya no pertenece a la empresa)"
         i = 1 if tipo == "AMBULANCIA" else 0
@@ -4237,7 +4843,8 @@ def handle_mad_empresa_exportar(request):
         por_dia.setdefault((f, pid), [0, 0])[i] += 1
         if fin is not None and getattr(fin, "tzinfo", None):
             fin = fin.astimezone(LIMA_TZ).replace(tzinfo=None)
-        detalle.append((sid, f, fin, nombre, tipo, distrito))
+        t_cre, t_asi, t_cam, t_lle = _lima(t_cre), _lima(t_asi), _lima(t_cam), _lima(t_lle)
+        detalle.append((sid, f, fin, nombre, tipo, distrito, t_cre, t_asi, t_cam, t_lle, eta, lleg_auto))
 
     wb = openpyxl.Workbook()
     fill = PatternFill(start_color="003654", end_color="003654", fill_type="solid")
@@ -4282,18 +4889,60 @@ def handle_mad_empresa_exportar(request):
         fila += 1
     anchos(ws2, [13, 34, 20, 14, 10]); ws2.freeze_panes = "A2"
 
-    # ── Hoja 3: detalle (sin datos del paciente) ──
+    # ── Hoja 3: detalle con las horas de cada etapa (sin datos del paciente) ──
     ws3 = wb.create_sheet("Detalle")
-    encabezado(ws3, 1, ["N° servicio", "Fecha", "Hora", "Doctor", "Tipo", "Distrito"])
-    for fila, (sid, f, fin, nombre, tipo, distrito) in enumerate(detalle, start=2):
+    titulos = ["N° servicio", "Fecha", "Doctor", "Tipo", "Distrito", "Solicitado", "Asignado", "En camino",
+               "Llegó", "Terminó", "Registro de llegada", "ETA estimado (min)", "Min. hasta asignar",
+               "Min. de traslado (asignado → llegó)", "Min. de atención (llegó → terminó)", "Min. total"]
+    encabezado(ws3, 1, titulos)
+    ws3.row_dimensions[1].height = 42
+    for fila, (sid, f, fin, nombre, tipo, distrito, t_cre, t_asi, t_cam, t_lle, eta, lleg_auto) in enumerate(detalle, start=2):
         _xl(ws3, fila, 1, sid)
         _xl(ws3, fila, 2, f).number_format = "DD/MM/YYYY"
-        _xl(ws3, fila, 3, fin.strftime("%H:%M") if fin else "")
-        _xl(ws3, fila, 4, nombre)
-        _xl(ws3, fila, 5, "Ambulancia" if tipo == "AMBULANCIA" else "Médico a domicilio")
-        _xl(ws3, fila, 6, (distrito or "").title())
-    anchos(ws3, [12, 13, 8, 34, 20, 22]); ws3.freeze_panes = "A2"
-    ws3.auto_filter.ref = f"A1:F{max(2, len(detalle) + 1)}"
+        _xl(ws3, fila, 3, nombre)
+        _xl(ws3, fila, 4, "Ambulancia" if tipo == "AMBULANCIA" else "Médico a domicilio")
+        _xl(ws3, fila, 5, (distrito or "").title())
+        for col, t in ((6, t_cre), (7, t_asi), (8, t_cam), (9, t_lle), (10, fin)):
+            if t is not None:
+                _xl(ws3, fila, col, t).number_format = "DD/MM/YYYY HH:MM"
+        _xl(ws3, fila, 11, "" if t_lle is None else ("Automática (por ubicación)" if lleg_auto else "Marcada por el doctor"))
+        _xl(ws3, fila, 12, eta)
+        _xl(ws3, fila, 13, _min(t_cre, t_asi))
+        _xl(ws3, fila, 14, _min(t_asi, t_lle))
+        _xl(ws3, fila, 15, _min(t_lle, fin))
+        _xl(ws3, fila, 16, _min(t_cre, fin))
+    anchos(ws3, [12, 13, 32, 20, 20, 17, 17, 17, 17, 17, 24, 13, 13, 17, 17, 11]); ws3.freeze_panes = "A2"
+    ws3.auto_filter.ref = f"A1:P{max(2, len(detalle) + 1)}"
+
+    # ── Hoja 4: conversación cliente ↔ doctor de cada servicio (auditoría) ──
+    ws4 = wb.create_sheet("Conversaciones")
+    encabezado(ws4, 1, ["N° servicio", "Fecha y hora", "De", "Mensaje"])
+    ids = [d[0] for d in detalle]
+    quien = {d[0]: d[3] for d in detalle}
+    conv = []
+    if ids:
+        conn = get_connection(); cur = conn.cursor()
+        try:
+            cur.execute("""
+                SELECT solicitud_id, creado_en, de, texto FROM (
+                    SELECT solicitud_id, creado_en, 'Cliente' AS de, texto FROM solicitudes_mensajes_cliente WHERE solicitud_id = ANY(%s)
+                    UNION ALL
+                    SELECT solicitud_id, creado_en, 'Doctor' AS de, texto FROM solicitudes_novedades WHERE solicitud_id = ANY(%s)
+                ) t ORDER BY solicitud_id, creado_en LIMIT 50000
+            """, (ids, ids))
+            conv = cur.fetchall()
+        finally:
+            cur.close(); conn.close()
+    for fila, (sid, t, de, texto) in enumerate(conv, start=2):
+        _xl(ws4, fila, 1, sid)
+        t = _lima(t)
+        if t is not None:
+            _xl(ws4, fila, 2, t).number_format = "DD/MM/YYYY HH:MM:SS"
+        _xl(ws4, fila, 3, de if de == "Cliente" else f"Doctor ({quien.get(sid, '')})")
+        c = _xl(ws4, fila, 4, texto)
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+    anchos(ws4, [12, 20, 34, 90]); ws4.freeze_panes = "A2"
+    ws4.auto_filter.ref = f"A1:D{max(2, len(conv) + 1)}"
 
     buf = BytesIO(); wb.save(buf)
     return (buf.getvalue(), 200, {
@@ -4305,8 +4954,9 @@ def handle_mad_empresa_exportar(request):
 
 @con_log_errores
 def handle_mad_empresa_ubicaciones(request):
-    """Mapa de doctores de la empresa, con reglas de privacidad: no se muestra a desconectados,
-    ni a quien lleva más de MAD_UBICACION_MAX_MIN sin señal, ni a quien está en el domicilio de un paciente."""
+    """Mapa de los doctores CONECTADOS de la empresa, con o sin servicio. 'estado_visual' mezcla la disponibilidad
+    con la etapa del servicio (asignado / en_camino / llego / en_atencion) para pintarlos por color. No se muestran
+    los desconectados (su última posición podría ser su casa) ni quien lleva más de MAD_UBICACION_MAX_MIN sin señal."""
     s, err = _mad_empresa_ctx(request)
     if err:
         return err
@@ -4314,14 +4964,19 @@ def handle_mad_empresa_ubicaciones(request):
     conn = get_connection(); cur = conn.cursor()
     try:
         cur.execute("""
-            SELECT p.id, p.nombre, COALESCE(pe.estado, 'desconectado'),
+            SELECT p.id, p.nombre, p.tipo_servicio, COALESCE(pe.estado, 'desconectado'),
                    ST_Y(pe.ubicacion::geometry), ST_X(pe.ubicacion::geometry),
                    ROUND(EXTRACT(EPOCH FROM (NOW() - pe.actualizado_en)) / 60),
-                   EXISTS (SELECT 1 FROM solicitudes sl
-                           WHERE sl.proveedor_id = p.id AND sl.estado IN ('llego', 'en_atencion'))
+                   sv.id, sv.estado, sv.tipo_servicio, sv.origen_distrito
             FROM proveedores p
             JOIN mad_usuarios u ON u.proveedor_id = p.id AND u.activo
             LEFT JOIN proveedores_estado pe ON pe.proveedor_id = p.id
+            LEFT JOIN LATERAL (
+                SELECT sl.id, sl.estado, sl.tipo_servicio, sl.origen_distrito
+                FROM solicitudes sl
+                WHERE sl.proveedor_id = p.id AND sl.estado IN ('asignado', 'en_camino', 'llego', 'en_atencion')
+                ORDER BY sl.asignado_en DESC NULLS LAST LIMIT 1
+            ) sv ON TRUE
             WHERE p.empresa_id = %s
             ORDER BY p.nombre
         """, (s["empresa_id"],))
@@ -4330,21 +4985,111 @@ def handle_mad_empresa_ubicaciones(request):
         cur.close(); conn.close()
 
     doctores = []
-    for pid, nombre, estado, lat, lng, minutos, en_domicilio in filas:
+    for pid, nombre, tipo, estado, lat, lng, minutos, sv_id, sv_estado, sv_tipo, sv_distrito in filas:
         minutos = int(minutos) if minutos is not None else None
-        if estado == "desconectado":
+        if estado == "desconectado" and not sv_id:
             oculto = "desconectado"        # su última posición podría ser su casa
-        elif en_domicilio:
-            oculto = "en_atencion"         # estaría en el domicilio de un paciente
         elif lat is None or minutos is None or minutos > MAD_UBICACION_MAX_MIN:
             oculto = "sin_senal"
         else:
             oculto = None
         doctores.append({
-            "id": pid, "nombre": nombre, "estado": estado, "minutos_senal": minutos, "oculto": oculto,
+            "id": pid, "nombre": nombre, "tipo_servicio": tipo, "estado": estado,
+            "estado_visual": sv_estado or estado,
+            "servicio": {"id": sv_id, "estado": sv_estado, "tipo": sv_tipo, "distrito": sv_distrito} if sv_id else None,
+            "minutos_senal": minutos, "oculto": oculto,
             "lat": lat if oculto is None else None, "lng": lng if oculto is None else None,
         })
     return _mad_json({"doctores": doctores})
+
+
+@con_log_errores
+def handle_mad_empresa_servicios(request):
+    """Servicios de la empresa en el rango (con doctor asignado): horas de cada etapa y cuántos mensajes hubo."""
+    s, err = _mad_empresa_ctx(request)
+    if err:
+        return err
+    hoy, desde, hasta = _mad_rango(request)
+    fecha = "(COALESCE(sl.finalizado_en, sl.asignado_en, sl.creado_en) AT TIME ZONE 'America/Lima')::date"
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute(f"""
+            SELECT sl.id, sl.estado, sl.tipo_servicio, sl.origen_distrito, p.nombre,
+                   sl.creado_en, sl.asignado_en, sl.en_camino_en, sl.llego_en, sl.finalizado_en,
+                   (SELECT COUNT(*) FROM solicitudes_mensajes_cliente m WHERE m.solicitud_id = sl.id)
+                 + (SELECT COUNT(*) FROM solicitudes_novedades n WHERE n.solicitud_id = sl.id)
+            FROM solicitudes sl
+            JOIN proveedores p ON p.id = sl.proveedor_id
+            WHERE sl.empresa_id = %s AND sl.estado IN ('asignado', 'en_camino', 'llego', 'en_atencion', 'finalizado')
+              AND {fecha} BETWEEN %s AND %s
+            ORDER BY COALESCE(sl.finalizado_en, sl.asignado_en, sl.creado_en) DESC
+            LIMIT 300
+        """, (s["empresa_id"], desde, hasta))
+        filas = cur.fetchall()
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"servicios": [{
+        "id": r[0], "estado": r[1], "tipo": r[2], "distrito": r[3], "doctor": r[4],
+        "creado_en": _iso(r[5]), "asignado_en": _iso(r[6]), "en_camino_en": _iso(r[7]),
+        "llego_en": _iso(r[8]), "finalizado_en": _iso(r[9]), "mensajes": r[10],
+    } for r in filas], "limite": 300})
+
+
+@con_log_errores
+def handle_mad_empresa_conversacion(request, solicitud_id):
+    """La empresa ve la conversación cliente ↔ doctor de un servicio suyo (seguimiento y auditoría)."""
+    s, err = _mad_empresa_ctx(request)
+    if err:
+        return err
+    if not str(solicitud_id).isdigit():
+        return _err("Servicio inválido")
+    sid = int(solicitud_id)
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT sl.id, p.nombre, sl.tipo_servicio, sl.estado FROM solicitudes sl
+            LEFT JOIN proveedores p ON p.id = sl.proveedor_id
+            WHERE sl.id = %s AND (sl.empresa_id = %s OR p.empresa_id = %s)
+        """, (sid, s["empresa_id"], s["empresa_id"]))
+        r = cur.fetchone()
+        if not r:
+            return _err("Servicio no encontrado en tu empresa", 404)
+        mensajes = _conversacion(cur, sid, 500)
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"servicio": {"id": r[0], "doctor": r[1], "tipo": r[2], "estado": r[3]}, "mensajes": mensajes})
+
+
+@con_log_errores
+def handle_mad_empresa_servicio_estado(request, solicitud_id):
+    """La empresa avanza el estado de un servicio de UNO DE SUS doctores (en camino → llegó → en atención →
+    finalizado) cuando el doctor no puede hacerlo desde su celular. Misma regla de transiciones que la app del doctor."""
+    s, err = _mad_empresa_ctx(request)
+    if err:
+        return err
+    if not str(solicitud_id).isdigit():
+        return _err("Servicio inválido")
+    sid = int(solicitud_id)
+    nuevo = (request.get_json(force=True, silent=True) or {}).get("estado")
+    if nuevo not in ("en_camino", "llego", "en_atencion", "finalizado"):
+        return _err("Estado inválido")
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT sl.proveedor_id FROM solicitudes sl
+            JOIN proveedores p ON p.id = sl.proveedor_id
+            WHERE sl.id = %s AND p.empresa_id = %s
+        """, (sid, s["empresa_id"]))
+        r = cur.fetchone()
+        if not r:
+            return _err("Servicio no encontrado en tu empresa", 404)
+        pid = r[0]
+        _mad_audit(cur, s["id"], "empresa_marca_estado", f"solicitud:{sid}", {"estado": nuevo, "proveedor_id": pid})
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return handle_actualizar_estado_solicitud(request, sid, pid, cambiado_por="empresa")
 
 
 @con_log_errores
@@ -4476,6 +5221,31 @@ def handle_mad_empresa_doctor_reset(request, proveedor_id):
     finally:
         cur.close(); conn.close()
     return _mad_json({"ok": True, "usuario": u[1], "password_temporal": temporal})
+
+
+@con_log_errores
+def handle_mad_empresa_doctor_desvincular(request, proveedor_id):
+    """La empresa desvincula el celular de uno de SUS doctores (el empresa_id sale de la sesión)."""
+    s, err = _mad_empresa_ctx(request)
+    if err:
+        return err
+    if not str(proveedor_id).isdigit():
+        return _mad_json({"error": "Doctor inválido"}, 400)
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT u.id FROM mad_usuarios u JOIN proveedores p ON p.id = u.proveedor_id
+            WHERE p.id = %s AND p.empresa_id = %s AND u.rol = 'proveedor'
+        """, (int(proveedor_id), s["empresa_id"]))
+        u = cur.fetchone()
+        if not u:
+            return _mad_json({"error": "Doctor no encontrado"}, 404)
+        cerradas, con_servicio = _desvincular_celular(cur, u[0])
+        _mad_audit(cur, s["id"], "desvincular_celular", f"usuario:{u[0]}")
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"ok": True, "sesiones_cerradas": cerradas, "con_servicio": con_servicio})
 
 
 @con_log_errores
@@ -4676,6 +5446,8 @@ def mad_router(request, path):
     # ── Autenticación ──
     if path == "/mad/auth/login" and m == "POST":
         return handle_mad_login(request)
+    if path == "/mad/auth/vincular" and m == "POST":
+        return handle_mad_vincular(request)
     if path == "/mad/auth/cambiar-password" and m == "POST":
         return handle_mad_cambiar_password(request)
     if path == "/mad/auth/totp/iniciar" and m == "POST":
@@ -4710,6 +5482,12 @@ def mad_router(request, path):
             return handle_mad_admin_estado_ubicacion(request, x)
     if path == "/mad/admin/solicitudes" and m == "POST":
         return handle_mad_admin_crear_solicitud(request)
+    if path == "/mad/admin/indicadores" and m == "GET":
+        return handle_mad_admin_indicadores(request)
+    if path == "/mad/admin/config-despacho" and m == "GET":
+        return handle_mad_admin_config_despacho_leer(request)
+    if path == "/mad/admin/config-despacho" and m == "POST":
+        return handle_mad_admin_config_despacho_guardar(request)
     if path == "/mad/admin/prioridades" and m == "GET":
         return handle_mad_admin_prioridades_listar(request)
     if path == "/mad/admin/prioridades" and m == "POST":
@@ -4723,12 +5501,16 @@ def mad_router(request, path):
         if x: return handle_mad_admin_reset(request, x)
         x = _entre(path, "/mad/admin/usuarios/", "/estado")
         if x: return handle_mad_admin_estado(request, x)
+        x = _entre(path, "/mad/admin/usuarios/", "/desvincular")
+        if x: return handle_mad_admin_desvincular(request, x)
         x = _entre(path, "/mad/admin/proveedores/", "/empresa")
         if x: return handle_mad_admin_asignar_empresa(request, x)
         x = _entre(path, "/mad/admin/proveedores/", "/editar")
         if x: return handle_mad_admin_doctor_editar(request, x)
         x = _entre(path, "/mad/admin/solicitudes/", "/liberar")
         if x: return handle_mad_admin_liberar_servicio(request, x)
+        x = _entre(path, "/mad/admin/solicitudes/", "/cancelar")
+        if x: return handle_mad_admin_cancelar_solicitud(request, x)
         x = _entre(path, "/mad/admin/solicitudes/", "/ofrecer")
         if x: return handle_mad_admin_ofrecer_a_proveedor(request, x)
         x = _entre(path, "/mad/admin/solicitudes/", "/enviar-tracking")
@@ -4748,6 +5530,8 @@ def mad_router(request, path):
         return handle_mad_empresa_resumen(request)
     if path == "/mad/empresa/exportar" and m == "GET":
         return handle_mad_empresa_exportar(request)
+    if path == "/mad/empresa/servicios" and m == "GET":
+        return handle_mad_empresa_servicios(request)
     if path == "/mad/empresa/ubicaciones" and m == "GET":
         return handle_mad_empresa_ubicaciones(request)
     if path == "/mad/empresa/doctores" and m == "POST":
@@ -4763,10 +5547,16 @@ def mad_router(request, path):
         if x and x.isdigit(): return handle_mad_empresa_oferta_accion(request, int(x), "rechazar")
         x = _entre(path, "/mad/empresa/solicitudes/", "/asignar")
         if x and x.isdigit(): return handle_mad_empresa_asignar(request, int(x))
+        x = _entre(path, "/mad/empresa/solicitudes/", "/conversacion")
+        if x and x.isdigit(): return handle_mad_empresa_conversacion(request, int(x))
+        x = _entre(path, "/mad/empresa/solicitudes/", "/estado")
+        if x and x.isdigit(): return handle_mad_empresa_servicio_estado(request, int(x))
         x = _entre(path, "/mad/empresa/doctores/", "/estado")
         if x: return handle_mad_empresa_doctor_estado(request, x)
         x = _entre(path, "/mad/empresa/doctores/", "/reset")
         if x: return handle_mad_empresa_doctor_reset(request, x)
+        x = _entre(path, "/mad/empresa/doctores/", "/desvincular")
+        if x: return handle_mad_empresa_doctor_desvincular(request, x)
         x = _entre(path, "/mad/empresa/doctores/", "/editar")
         if x: return handle_mad_empresa_doctor_editar(request, x)
         x = _entre(path, "/mad/empresa/usuarios/", "/estado")

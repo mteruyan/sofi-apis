@@ -25,6 +25,9 @@
   @media(max-width:900px){.layout{grid-template-columns:1fr;height:auto}#map{height:50vh}}
   .col{overflow-y:auto;padding:12px;border-right:1px solid var(--border)}
   #map{height:100%}
+  table.ind{width:100%;border-collapse:collapse;font-size:12px;margin-bottom:6px}
+  table.ind th{text-align:left;color:var(--gray);font-weight:600;padding:4px 6px;border-bottom:1px solid var(--border)}
+  table.ind td{padding:5px 6px;border-bottom:1px solid var(--border)}
   h2{font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--gray);margin:14px 0 8px}
   .sol{background:#fff;border:1px solid var(--border);border-left:4px solid var(--gray);border-radius:8px;padding:10px 12px;margin-bottom:8px;cursor:pointer;font-size:13px}
   .sol.sel{outline:2px solid var(--teal)}
@@ -59,15 +62,15 @@
   .btn-liberar{ background:#fff; color:var(--danger); border:1.5px solid #f0c2bb; border-radius:6px;
     padding:5px 10px; font-size:12px; font-weight:700; cursor:pointer; }
   .btn-liberar:hover{ background:#fdecea; }
-  #modalLiberar{ display:none; position:fixed; inset:0; background:rgba(0,54,84,.45); z-index:2500;
+  #modalLiberar, #modalCancelar{ display:none; position:fixed; inset:0; background:rgba(0,54,84,.45); z-index:2500;
     align-items:center; justify-content:center; padding:16px; }
-  #modalLiberar .caja{ background:#fff; border-radius:12px; width:100%; max-width:440px; padding:18px; }
-  #modalLiberar select, #modalLiberar textarea{ width:100%; padding:9px; border:1px solid var(--border);
+  #modalLiberar .caja, #modalCancelar .caja{ background:#fff; border-radius:12px; width:100%; max-width:440px; padding:18px; }
+  #modalLiberar select, #modalLiberar textarea, #modalCancelar select, #modalCancelar textarea{ width:100%; padding:9px; border:1px solid var(--border);
     border-radius:6px; font-size:14px; margin-top:8px; font-family:inherit; }
-  #modalLiberar .aviso{ background:#fff8e6; border:1px solid #f0d58a; border-radius:8px; padding:9px 11px;
+  #modalLiberar .aviso, #modalCancelar .aviso{ background:#fff8e6; border:1px solid #f0d58a; border-radius:8px; padding:9px 11px;
     font-size:12.5px; margin-top:10px; }
-  #modalLiberar .botones{ display:flex; gap:8px; margin-top:12px; }
-  #modalLiberar .botones button{ flex:1; padding:11px; border:none; border-radius:8px; font-weight:700; cursor:pointer; }
+  #modalLiberar .botones, #modalCancelar .botones{ display:flex; gap:8px; margin-top:12px; }
+  #modalLiberar .botones button, #modalCancelar .botones button{ flex:1; padding:11px; border:none; border-radius:8px; font-weight:700; cursor:pointer; }
 
   .lib-badge{ display:inline-block; font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px;
     background:#eef1f5; color:var(--gray); text-decoration:none; margin-top:3px; }
@@ -98,8 +101,11 @@
     <span id="quien"></span>
     <button class="btn-hdr" id="btnRefrescar">🔄 Actualizar</button>
     <button class="btn-hdr" id="btnVerTodo">🎯 Ver todo</button>
+    <button class="btn-hdr" id="btnSonido" title="Suena cuando una búsqueda tarda demasiado o queda sin cobertura">🔕 Sonido apagado</button>
     <button id="btnNuevoServicio" style="background:var(--teal);color:#fff;border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">➕ Nuevo servicio</button>
-    <button id="btnPrioridades" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">⚖️ Prioridades</button>
+    <button id="btnIndicadores" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">📊 Indicadores</button>
+    <button id="btnPrioridades" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">⚙️ Despacho y prioridades</button>
+    <span id="badgeDespacho" style="display:none;background:#E8A33D;color:#fff;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700" title="El sistema no ofrece solicitudes a las empresas: asígnalas tú">✋ DESPACHO MANUAL</span>
     <button id="btnAdmin" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">👥 Proveedores</button>
     <button id="btnSalir" style="background:none;color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:6px;padding:6px 10px;cursor:pointer">Salir</button>
   </div>
@@ -172,10 +178,30 @@
 <div id="modalPrior" style="display:none;position:fixed;inset:0;background:rgba(0,54,84,.45);z-index:2100;align-items:center;justify-content:center;padding:16px">
   <div style="background:#fff;border-radius:12px;width:100%;max-width:760px;max-height:92vh;overflow-y:auto;padding:18px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-      <b style="font-size:16px">Prioridad de empresas</b>
+      <b style="font-size:16px">Despacho y prioridad de empresas</b>
       <button id="btnCerrarPrior" style="border:none;background:none;font-size:18px;cursor:pointer">✕</button>
     </div>
-    <div class="muted" style="margin-bottom:10px">Las solicitudes se ofrecen primero a la empresa con <b>mayor peso</b> que tenga un doctor conectado a su alcance (a igual peso, la de doctor más cercano). Peso 0 = no recibe ofertas de ese tipo. Hay una tabla para médico a domicilio y otra para ambulancia.</div>
+    <div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:12px;background:#f7fafc">
+      <label style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;cursor:pointer">
+        <input type="checkbox" id="cfgAuto" style="width:18px;height:18px"> Despacho automático
+      </label>
+      <div class="muted" id="cfgAutoTxt" style="margin:4px 0 10px"></div>
+      <div id="cfgOpciones" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px">
+        <label>Tiempo para que la empresa tome el servicio (segundos)<br>
+          <input type="number" id="cfgOfertaSeg" min="30" max="900" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px"></label>
+        <label>Tiempo para asignar doctor, tras tomarlo (minutos)<br>
+          <input type="number" id="cfgAsignarMin" min="1" max="60" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px"></label>
+        <label>Reparto entre empresas<br>
+          <select id="cfgReparto" style="width:100%;padding:7px;border:1px solid var(--border);border-radius:6px">
+            <option value="proporcional">Proporcional al peso (más peso, más servicios)</option>
+            <option value="estricto">Estricto (siempre la de mayor peso primero)</option>
+          </select></label>
+        <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="cfgAcepta" style="margin-top:2px">
+          <span>La empresa recibe el servicio ya tomado (solo asigna doctor, sin tener que aceptar)</span></label>
+      </div>
+      <div class="muted" style="margin-top:8px">Si la empresa no actúa a tiempo, el servicio pasa a la siguiente. Con el despacho apagado las solicitudes quedan esperando y las ofreces tú desde el monitor.</div>
+    </div>
+    <div class="muted" style="margin-bottom:10px"><b>Peso de cada empresa</b>: con reparto proporcional, 60 / 30 / 10 equivale a que de cada 10 servicios aproximadamente 6, 3 y 1 se ofrezcan primero a cada una (solo cuentan las que tienen un doctor conectado a su alcance; a igual puntaje, la más cercana). Peso 0 = no recibe. Lo mismo vale para ambulancias.</div>
     <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px">
       <thead><tr style="text-align:left;border-bottom:2px solid #ddd"><th>Empresa</th><th>Doctores</th><th>Peso MAD</th><th>Peso Ambulancia</th><th>Celular de alertas</th></tr></thead>
       <tbody id="priorBody"></tbody>
@@ -253,6 +279,51 @@
   </div>
 </div>
 
+<div id="modalInd" style="display:none;position:fixed;inset:0;background:rgba(0,54,84,.45);z-index:2100;align-items:center;justify-content:center;padding:16px">
+  <div style="background:#fff;border-radius:12px;width:100%;max-width:820px;max-height:92vh;overflow-y:auto;padding:18px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <b style="font-size:16px">📊 Indicadores</b>
+      <button id="btnCerrarInd" style="border:none;background:none;font-size:18px;cursor:pointer">✕</button>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:12px;font-size:12px">
+      <label>Desde<br><input type="date" id="indDesde" style="padding:5px;border:1px solid var(--border);border-radius:6px"></label>
+      <label>Hasta<br><input type="date" id="indHasta" style="padding:5px;border:1px solid var(--border);border-radius:6px"></label>
+      <label>Servicio<br><select id="indTipo" style="padding:6px;border:1px solid var(--border);border-radius:6px">
+        <option value="">Todos</option><option value="MAD">Médico a domicilio</option><option value="AMBULANCIA">Ambulancia</option></select></label>
+      <button id="indRango7" class="btn-hdr" style="background:var(--teal);color:#fff;border:none">7 días</button>
+      <button id="indRangoMes" class="btn-hdr" style="background:var(--teal);color:#fff;border:none">Este mes</button>
+      <button id="indAplicar" style="background:var(--navy);color:#fff;border:none;border-radius:6px;padding:7px 12px;font-weight:600;cursor:pointer">Ver</button>
+    </div>
+    <div id="indCuerpo"><div class="vacio">Cargando…</div></div>
+    <div class="muted" style="font-size:11px;margin-top:10px">Los tiempos son medianas (la mitad de los servicios fue más rápido) y p90 (9 de cada 10 fueron más rápidos). "Hasta asignar" excluye servicios programados. Rango por fecha de creación, hora de Lima.</div>
+  </div>
+</div>
+
+<div id="modalCancelar">
+  <div class="caja">
+    <b id="cnTitulo" style="font-size:16px"></b>
+    <div class="muted" id="cnInfo" style="margin-top:4px"></div>
+    <select id="cnMotivo">
+      <option value="demora">La búsqueda tardó demasiado</option>
+      <option value="cliente">El cliente pidió cancelar</option>
+      <option value="duplicado">Solicitud duplicada</option>
+      <option value="error">Solicitud creada por error</option>
+      <option value="otro_medio">El cliente se atendió por otro medio</option>
+      <option value="otro">Otro motivo (detallar)</option>
+    </select>
+    <textarea id="cnComentario" maxlength="200" rows="2" placeholder="Comentario (obligatorio si eliges «Otro motivo»)"></textarea>
+    <div class="aviso" id="cnAvisoLlego" style="display:none">
+      ⚠️ El doctor marcó que <b>ya llegó al domicilio</b>. Confirma con el paciente que nadie lo está atendiendo antes de cancelar.
+    </div>
+    <div class="aviso" id="cnAviso"></div>
+    <div id="cnError" style="color:var(--danger);font-size:12.5px;min-height:18px;margin-top:8px"></div>
+    <div class="botones">
+      <button id="cnVolver" style="background:#eef1f5;color:var(--navy)">Volver</button>
+      <button id="cnConfirmar" style="background:var(--danger);color:#fff">Confirmar cancelación</button>
+    </div>
+  </div>
+</div>
+
 <div id="modalLib">
   <div class="caja">
     <div style="display:flex;justify-content:space-between;align-items:center">
@@ -281,6 +352,8 @@ const TEXTO_SOL = {
 };
 const COLOR_PROV = { disponible:'#2E9E5B', en_oferta:'#E8A33D', ocupado:'#2d6cdf', desconectado:'#9aa5ab' };
 const ESTADOS_LIBERABLES = ['asignado', 'en_camino', 'llego'];
+const ESTADOS_CANCELABLES = ['programada', 'buscando_proveedor', 'sin_cobertura', 'asignado', 'en_camino', 'llego'];   // 'en_atencion' no: el doctor debe finalizar
+let MIN_DEMORA_BUSQUEDA = 10;      // lo fija el servidor (MAD_ALERTA_DEMORA_MIN); la cancelación siempre es manual
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const digitos = s => String(s ?? '').replace(/\D/g, '');
@@ -322,6 +395,8 @@ async function cargar(){
 
 function render(){
   const sols = datos.solicitudes, provs = datos.proveedores;
+  if (datos.umbral_demora_min) MIN_DEMORA_BUSQUEDA = datos.umbral_demora_min;
+  document.getElementById('badgeDespacho').style.display = datos.despacho_automatico === false ? 'inline-block' : 'none';
   document.getElementById('kBuscando').textContent = sols.filter(s => s.estado === 'buscando_proveedor').length;
   document.getElementById('kCurso').textContent = sols.filter(s => ['asignado','en_camino','llego','en_atencion'].includes(s.estado)).length;
   document.getElementById('kSinCob').textContent = sols.filter(s => s.estado === 'sin_cobertura').length;
@@ -334,6 +409,7 @@ function render(){
   renderSolicitudes(sols);
   renderProveedores(provs);
   renderMapa(sols, provs);
+  revisarAlertas(sols);
 }
 
 function renderSolicitudes(sols){
@@ -361,6 +437,10 @@ function renderSolicitudes(sols){
     } else if (s.estado === 'buscando_proveedor'){
       quien = `🔎 Intento ${s.intentos} · radio ${(s.radio / 1000).toFixed(0)} km`;
     }
+    const esperaBusq = minutosDesde(s.busqueda_desde || s.creado_en);   // desde que (re)empezó la búsqueda
+    const demora = esDemorada(s);
+    const cancelar = ESTADOS_CANCELABLES.includes(s.estado)
+      ? `<div style="margin-top:6px"><button class="btn-liberar" data-cancelar="${s.id}">❌ ${s.estado === 'programada' ? 'Cancelar solicitud' : ESTADOS_LIBERABLES.includes(s.estado) ? 'Cancelar servicio' : 'Cancelar búsqueda'}</button></div>` : '';
     const liberar = ESTADOS_LIBERABLES.includes(s.estado)
       ? `<div style="margin-top:6px"><button class="btn-liberar" data-liberar="${s.id}">🔓 Liberar servicio</button></div>` : '';
     const activar = (s.estado === 'programada' || s.estado === 'sin_cobertura')
@@ -376,7 +456,7 @@ function renderSolicitudes(sols){
         ${s.programada_para ? `<div class="muted"><b>📅 ${esc(fmtProgramada(s.programada_para))}</b></div>` : ''}
         ${s.contacto_telefono ? `<div class="muted">Contacto en el lugar: ${esc(s.contacto_nombre || '')} · ${esc(s.contacto_telefono)}</div>` : ''}
         ${s.reprogramaciones ? `<div class="muted">🔁 Reprogramado ${s.reprogramaciones} ${s.reprogramaciones === 1 ? 'vez' : 'veces'}</div>` : ''}
-        <div class="muted">${esc(s.cliente_nombre || 'Cliente')} · ${esc(s.cliente_telefono || '')} · ${espera ?? '?'} min${s.canal === 'callcenter' ? ' · 📞 Call center' : ''}</div>
+        <div class="muted">${esc(s.cliente_nombre || 'Cliente')} · ${esc(s.cliente_telefono || '')} · ${demora ? `<b style="color:var(--danger)">⏱ ${esperaBusq} min buscando</b>` : (espera ?? '?') + ' min'}${s.canal === 'callcenter' ? ' · 📞 Call center' : ''}</div>
         ${(s.sintomas || s.alergias || s.antecedentes) ? `<div class="muted" style="background:#fff8e8;border-radius:6px;padding:5px 7px;margin-top:3px">
           ${s.paciente_dni ? 'DNI ' + esc(s.paciente_dni) : ''}${s.paciente_edad != null ? ' · ' + esc(s.paciente_edad) + ' años' : ''}<br>
           <b>Síntomas:</b> ${esc(s.sintomas || '—')}<br><b>Antecedentes:</b> ${esc(s.antecedentes || '—')}<br>
@@ -386,13 +466,17 @@ function renderSolicitudes(sols){
         <div class="muted">${quien}</div>
         ${s.tracking_token ? `<div class="muted"><a href="/track/${esc(s.tracking_token)}" target="_blank">Ver tracking</a></div>` : ''}
         ${ESTADOS_ABIERTOS_UI.includes(s.estado) ? `<div style="margin-top:6px"><button class="btn-liberar" style="color:var(--navy);border-color:var(--navy)" data-sms="${s.id}" data-tel="${esc(s.cliente_telefono || '')}">📲 Enviar tracking por SMS</button></div>` : ''}
-        ${liberar}${activar}
+        ${liberar}${activar}${cancelar}
       </div>`;
   }).join('');
   cont.querySelectorAll('.sol').forEach(el => el.onclick = () => seleccionar(Number(el.dataset.id)));
   cont.querySelectorAll('[data-liberar]').forEach(b => b.onclick = (ev) => {
     ev.stopPropagation();                       // que no seleccione la tarjeta
     abrirLiberar(Number(b.dataset.liberar));
+  });
+  cont.querySelectorAll('[data-cancelar]').forEach(b => b.onclick = (ev) => {
+    ev.stopPropagation();
+    abrirCancelar(Number(b.dataset.cancelar));
   });
   cont.querySelectorAll('[data-sms]').forEach(b => b.onclick = async (ev) => {
     ev.stopPropagation();
@@ -509,7 +593,7 @@ function pinProveedor(p){
 function puntosMapa(){
   const pts = [];
   datos.solicitudes.forEach(s => { if (s.lat != null) pts.push([s.lat, s.lng]); });
-  datos.proveedores.forEach(p => { if (p.lat != null) pts.push([p.lat, p.lng]); });
+  datos.proveedores.forEach(p => { if (p.lat != null && p.estado !== 'desconectado') pts.push([p.lat, p.lng]); });
   return pts;
 }
 
@@ -525,7 +609,7 @@ function renderMapa(sols, provs){
   });
 
   provs.forEach(p => {
-    if (p.lat == null) return;
+    if (p.lat == null || p.estado === 'desconectado') return;     // el mapa solo muestra doctores y ambulancias conectados
     const m = minutosDesde(p.actualizado_en);
     const selSol = datos.solicitudes.find(x => x.id === seleccionId);
     const aSol = selSol && selSol.lat != null ? ` · ${distKm(selSol, p).toFixed(1)} km del #${selSol.id}` : '';
@@ -676,6 +760,125 @@ document.getElementById('lbConfirmar').onclick = async () => {
   }
 };
 
+/* =========================================================
+   CANCELAR BÚSQUEDA (manual; solo solicitudes sin doctor asignado)
+   ========================================================= */
+let cancelarId = null;
+
+function abrirCancelar(id){
+  const s = datos.solicitudes.find(x => x.id === id);
+  if (!s) return;
+  cancelarId = id;
+  const espera = minutosDesde(s.creado_en);
+  const conDoctor = ESTADOS_LIBERABLES.includes(s.estado);
+  document.getElementById('cnTitulo').textContent = `Cancelar ${s.estado === 'programada' ? 'solicitud' : conDoctor ? 'servicio' : 'búsqueda'} #${id}`;
+  document.getElementById('cnAvisoLlego').style.display = s.estado === 'llego' ? 'block' : 'none';
+  document.getElementById('cnAviso').innerHTML = conDoctor
+    ? `Se avisa al doctor${s.proveedor_asignado ? ' (<b>' + esc(s.proveedor_asignado) + '</b>)' : ''} para que no acuda y queda <b>disponible</b>. <b>No se avisa al cliente</b>: contáctalo tú si hace falta.`
+    : 'La búsqueda se detiene y se cierran las ofertas pendientes a las empresas. <b>No se avisa al cliente</b>: contáctalo tú si hace falta.';
+  document.getElementById('cnInfo').textContent =
+    `${s.cliente_nombre || 'Cliente'} · ${TEXTO_SOL[s.estado] || s.estado} · ${s.distrito || ''}${espera !== null ? ' · ' + espera + ' min' : ''}`;
+  document.getElementById('cnMotivo').value = esDemorada(s) ? 'demora' : 'cliente';
+  document.getElementById('cnComentario').value = '';
+  document.getElementById('cnError').textContent = '';
+  document.getElementById('modalCancelar').style.display = 'flex';
+}
+
+document.getElementById('cnVolver').onclick = () => {
+  document.getElementById('modalCancelar').style.display = 'none';
+};
+
+document.getElementById('cnConfirmar').onclick = async () => {
+  const motivo = document.getElementById('cnMotivo').value;
+  const comentario = document.getElementById('cnComentario').value.trim();
+  const err = document.getElementById('cnError');
+  if (motivo === 'otro' && !comentario){ err.textContent = 'Describe brevemente el motivo'; return; }
+
+  const btn = document.getElementById('cnConfirmar');
+  btn.disabled = true; btn.textContent = 'Cancelando…'; err.textContent = '';
+  try{
+    const r = await MadAuth.fetch(`/mad/admin/solicitudes/${cancelarId}/cancelar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ motivo, comentario })
+    });
+    const d = await r.json();
+    if (!r.ok){ err.textContent = d.error || 'No se pudo cancelar'; if (r.status === 409) cargar(); return; }
+    document.getElementById('modalCancelar').style.display = 'none';
+    if (seleccionId === cancelarId) seleccionId = null;
+    cargar();
+  }catch(e){
+    err.textContent = 'Error de conexión, intenta nuevamente';
+  }finally{
+    btn.disabled = false; btn.textContent = 'Confirmar cancelación';
+  }
+};
+
+/* =========================================================
+   ALERTAS: sonido y título cuando una búsqueda tarda demasiado o queda sin cobertura
+   (la cancelación o el reintento siguen siendo siempre manuales)
+   ========================================================= */
+const TITULO_BASE = document.title;
+const alertadas = new Set();        // "id:estado" ya avisados en esta sesión del navegador
+let audioCtx = null;
+let sonidoActivo = false;
+try { sonidoActivo = localStorage.getItem('mad_sonido') === '1'; } catch (e) {}
+
+function esDemorada(s){
+  if (s.estado === 'sin_cobertura') return true;
+  if (s.estado !== 'buscando_proveedor') return false;
+  const m = minutosDesde(s.busqueda_desde || s.creado_en);
+  return m !== null && m >= MIN_DEMORA_BUSQUEDA;
+}
+
+function prepararAudio(){
+  try{
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }catch(e){ audioCtx = null; }
+}
+
+function pitar(){
+  if (!sonidoActivo || !audioCtx || audioCtx.state !== 'running') return;
+  [0, 0.28, 0.56].forEach((t, i) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = i === 2 ? 1175 : 880;
+    g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+    g.gain.exponentialRampToValueAtTime(0.35, audioCtx.currentTime + t + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.24);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.26);
+  });
+}
+
+function pintarSonido(){
+  const b = document.getElementById('btnSonido');
+  const listo = audioCtx && audioCtx.state === 'running';
+  if (!sonidoActivo){ b.textContent = '🔕 Sonido apagado'; b.style.background = '#fff'; }
+  else if (listo){ b.textContent = '🔔 Sonido activado'; b.style.background = '#d7f3e1'; }
+  else { b.textContent = '🔔 Toca aquí para activar el sonido'; b.style.background = '#fff3cd'; }
+}
+
+document.getElementById('btnSonido').onclick = () => {
+  const listo = audioCtx && audioCtx.state === 'running';
+  sonidoActivo = sonidoActivo && !listo ? true : !sonidoActivo;     // si estaba "por activar", este toque lo activa
+  try { localStorage.setItem('mad_sonido', sonidoActivo ? '1' : '0'); } catch (e) {}
+  if (sonidoActivo){ prepararAudio(); setTimeout(() => { pitar(); pintarSonido(); }, 150); }
+  pintarSonido();
+};
+// Los navegadores bloquean el audio hasta que la persona toca algo: el primer toque lo habilita
+document.addEventListener('click', () => { if (sonidoActivo){ prepararAudio(); setTimeout(pintarSonido, 150); } }, { once: true });
+
+function revisarAlertas(sols){
+  const urgentes = sols.filter(esDemorada);
+  const vigentes = new Set(urgentes.map(s => s.id + ':' + s.estado));
+  let hayNueva = false;
+  vigentes.forEach(k => { if (!alertadas.has(k)){ alertadas.add(k); hayNueva = true; } });
+  alertadas.forEach(k => { if (!vigentes.has(k)) alertadas.delete(k); });   // si se resuelve y reaparece, vuelve a sonar
+  document.title = urgentes.length ? `(${urgentes.length}) ⏱ ${TITULO_BASE}` : TITULO_BASE;
+  if (hayNueva) pitar();
+  pintarSonido();
+}
+
 /* Detalle de liberaciones de un doctor */
 async function abrirLiberaciones(id){
   document.getElementById('libTitulo').textContent = 'Cargando…';
@@ -755,6 +958,15 @@ document.getElementById('formDoc').onsubmit = async (e) => {
   finally { btn.disabled = false; }
 };
 
+function estadoCelular(u){
+  if (!u.vinculado) return '📵 Sin celular vinculado';
+  const est = {disponible:'🟢 Disponible', ocupado:'🟠 En servicio', en_oferta:'🟠 Con oferta', desconectado:'⚪ Desconectado'}[u.disponibilidad] || '';
+  const m = u.senal_hace_min;
+  const senal = m == null ? 'sin señal registrada'
+    : m < 2 ? 'señal hace instantes' : m < 60 ? `señal hace ${m} min` : m < 1440 ? `señal hace ${Math.round(m/60)} h` : `señal hace ${Math.round(m/1440)} d`;
+  return `📱 Celular vinculado · ${est ? est + ' · ' : ''}${senal}`;
+}
+
 async function cargarUsuarios(){
   const r = await MadAuth.fetch('/mad/admin/usuarios');
   const d = await r.json();
@@ -770,11 +982,12 @@ async function cargarUsuarios(){
      <div class="prov">
        <div>
          <b>${esc(u.nombre)}</b> <span class="muted">@${esc(u.usuario)} · ${esc(u.rol)}${u.tipo_servicio ? ' · ' + esc(u.tipo_servicio) : ''}${u.cmp ? ' · CMP ' + esc(u.cmp) : (u.rol === 'proveedor' && u.tipo_servicio !== 'AMBULANCIA' ? ' · <b style="color:var(--danger)">Sin CMP</b>' : '')}${etiquetaEmpresa}</span><br>
-         <span class="muted">${u.activo ? '✅ Activo' : '⛔ Inactivo'} · ${u.totp_activo ? '🔐 2FA activo' : '⚠️ Sin 2FA'}${u.bloqueado ? ' · 🔒 Bloqueado' : ''} · último ingreso: ${u.ultimo_login ? new Date(u.ultimo_login).toLocaleString('es-PE') : '—'}</span>
+         <span class="muted">${u.activo ? '✅ Activo' : '⛔ Inactivo'} · ${u.totp_activo ? '🔐 2FA activo' : '⚠️ Sin 2FA'}${u.bloqueado ? ' · 🔒 Bloqueado' : ''} · último ingreso: ${u.ultimo_login ? new Date(u.ultimo_login).toLocaleString('es-PE') : '—'}</span>${u.rol === 'proveedor' ? `<br><span class="muted">${estadoCelular(u)}</span>` : ''}
        </div>
        <div class="acciones">
          ${selEmp}
          ${u.rol === 'proveedor' ? `<a href="#" class="tel" data-editar="${u.proveedor_id}">Editar</a>` : ''}
+         ${u.rol === 'proveedor' && u.vinculado ? `<a href="#" class="tel" style="background:var(--danger)" data-desvincular="${u.id}" data-nombre="${esc(u.nombre)}">Desvincular celular</a>` : ''}
          <a href="#" class="tel" data-reset="${u.id}">Resetear</a>
          <a href="#" class="${u.activo ? 'tel' : 'wa'}" style="${u.activo ? 'background:var(--danger)' : ''}" data-estado="${u.id}" data-activo="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</a>
        </div>
@@ -786,6 +999,15 @@ async function cargarUsuarios(){
     e.preventDefault();
     const u = usuariosCache.find(x => String(x.proveedor_id) === a.dataset.editar);
     if (u) abrirEditarDoctor(u);
+  });
+  cont.querySelectorAll('[data-desvincular]').forEach(a => a.onclick = async (e) => {
+    e.preventDefault();
+    if (!confirm(`¿Desvincular el celular de ${a.dataset.nombre}?\n\nLa app dejará de funcionar y pedirá usuario y clave. Si estaba disponible, queda desconectado.`)) return;
+    const r = await MadAuth.fetch(`/mad/admin/usuarios/${a.dataset.desvincular}/desvincular`, { method:'POST' });
+    const d = await r.json();
+    if (!r.ok) msgAdmin(d.error);
+    else if (d.con_servicio) msgAdmin('Celular desvinculado. OJO: el doctor tiene un servicio en curso; revísalo en el monitor.');
+    cargarUsuarios();
   });
   cont.querySelectorAll('[data-reset]').forEach(a => a.onclick = async (e) => {
     e.preventDefault();
@@ -974,9 +1196,34 @@ function abrirNuevoServicio(){
 
 /* ---------- Prioridades de empresas ---------- */
 let priorDatos = [];
+function pintarCfgDespacho(){
+  const on = document.getElementById('cfgAuto').checked;
+  document.getElementById('cfgAutoTxt').textContent = on
+    ? 'El sistema ofrece cada solicitud nueva a una empresa según su peso.'
+    : 'APAGADO: el sistema no ofrece nada solo. Las solicitudes quedan en búsqueda hasta que las asignes tú (⏱ se resaltan y suenan alertas).';
+  document.querySelectorAll('#cfgOpciones input, #cfgOpciones select').forEach(x => { x.disabled = !on; });
+  document.getElementById('cfgOpciones').style.opacity = on ? 1 : .5;
+}
+async function cargarCfgDespacho(){
+  try {
+    const r = await MadAuth.fetch('/mad/admin/config-despacho');
+    const d = await r.json();
+    if (!r.ok) return;
+    const c = d.config;
+    document.getElementById('cfgAuto').checked = c.despacho_automatico;
+    document.getElementById('cfgOfertaSeg').value = c.oferta_empresa_seg;
+    document.getElementById('cfgAsignarMin').value = c.asignar_min;
+    document.getElementById('cfgReparto').value = c.reparto;
+    document.getElementById('cfgAcepta').checked = c.aceptacion_automatica;
+    pintarCfgDespacho();
+  } catch (e) {}
+}
+document.getElementById('cfgAuto').onchange = pintarCfgDespacho;
+
 async function abrirPrioridades(){
   document.getElementById('priorMsg').textContent = 'Cargando…';
   document.getElementById('modalPrior').style.display = 'flex';
+  cargarCfgDespacho();
   try {
     const r = await MadAuth.fetch('/mad/admin/prioridades');
     const d = await r.json();
@@ -993,6 +1240,78 @@ async function abrirPrioridades(){
     </tr>`).join('');
 }
 document.getElementById('btnPrioridades').onclick = abrirPrioridades;
+
+// ── Indicadores ──
+const IND_DIAS = ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'];
+const fmtMin = m => m == null ? '—' : m >= 60 ? `${Math.floor(m/60)} h ${Math.round(m%60)} min` : `${Math.round(m)} min`;
+const pctDe = (n, t) => t ? `${Math.round(100 * n / t)}%` : '—';
+function barras(vals, etiquetas){
+  const max = Math.max(1, ...vals);
+  return `<div style="display:flex;align-items:flex-end;gap:3px;height:90px">${vals.map((v, i) =>
+    `<div title="${esc(etiquetas[i])}: ${v}" style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%">
+       <span style="font-size:9px;color:var(--gray)">${v || ''}</span>
+       <div style="width:100%;background:var(--teal);border-radius:3px 3px 0 0;height:${Math.round(70 * v / max)}px;min-height:${v ? 2 : 0}px"></div>
+     </div>`).join('')}</div>
+   <div style="display:flex;gap:3px;font-size:9px;color:var(--gray)">${etiquetas.map(e => `<span style="flex:1;text-align:center">${esc(e)}</span>`).join('')}</div>`;
+}
+const tarjetaInd = (titulo, valor, sub, color) =>
+  `<div style="flex:1;min-width:130px;background:var(--bg);border-radius:8px;padding:10px"><div class="muted" style="font-size:11px">${titulo}</div>
+   <div style="font-size:20px;font-weight:700;color:${color || 'var(--navy)'}">${valor}</div><div class="muted" style="font-size:11px">${sub || ''}</div></div>`;
+
+async function cargarIndicadores(){
+  const cont = document.getElementById('indCuerpo');
+  cont.innerHTML = '<div class="vacio">Cargando…</div>';
+  const q = new URLSearchParams();
+  const d1 = document.getElementById('indDesde').value, d2 = document.getElementById('indHasta').value, t = document.getElementById('indTipo').value;
+  if (d1) q.set('desde', d1); if (d2) q.set('hasta', d2); if (t) q.set('tipo', t);
+  try {
+    const r = await MadAuth.fetch('/mad/admin/indicadores?' + q.toString());
+    const d = await r.json();
+    if (!r.ok){ cont.innerHTML = `<div class="vacio">${esc(d.error || 'No se pudo cargar')}</div>`; return; }
+    if (!d1) document.getElementById('indDesde').value = d.desde;
+    if (!d2) document.getElementById('indHasta').value = d.hasta;
+    const x = d.resumen;
+    const cerrados = x.total - x.abiertos;
+    const filaT = (n, p50, p90) => `<tr><td>${n}</td><td><b>${fmtMin(p50)}</b></td><td>${fmtMin(p90)}</td></tr>`;
+    const motivos = d.motivos.length
+      ? `<table class="ind"><tr><th>Quién</th><th>Motivo</th><th>N°</th></tr>${d.motivos.map(m =>
+          `<tr><td>${m.quien === 'coordinador' ? 'Monitor' : m.quien === 'cliente' ? 'Cliente' : esc(m.quien)}</td><td>${esc(m.motivo)}</td><td>${m.n}</td></tr>`).join('')}</table>`
+      : '<div class="muted">Sin cancelaciones en el rango.</div>';
+    const emp = d.empresas.length
+      ? `<table class="ind"><tr><th>Empresa</th><th>Servicios</th><th>Finaliz.</th><th>Cancel.</th><th>Ofertas acept.</th><th>Hasta asignar</th><th>Asignado → llegó</th></tr>${d.empresas.map(e =>
+          `<tr><td>${esc(e.empresa)}</td><td>${e.total}</td><td>${e.finalizados}</td><td>${e.cancelados}</td><td>${e.ofertas_aceptadas}/${e.ofertas} (${pctDe(e.ofertas_aceptadas, e.ofertas)})</td><td>${fmtMin(e.asignar_p50)}</td><td>${fmtMin(e.llegar_p50)}</td></tr>`).join('')}</table>`
+      : '<div class="muted">Sin servicios asignados a empresas en el rango.</div>';
+    cont.innerHTML = `
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        ${tarjetaInd('Solicitudes', x.total, `${x.abiertos} aún abiertas`)}
+        ${tarjetaInd('Finalizados', x.finalizados, pctDe(x.finalizados, cerrados) + ' de las cerradas', 'var(--ok)')}
+        ${tarjetaInd('Cancelados', x.cancelados, `${pctDe(x.cancelados, cerrados)} · cliente ${x.cancel_cliente} · monitor ${x.cancel_monitor}`, 'var(--danger)')}
+        ${tarjetaInd('Sin cobertura', x.sin_cobertura, pctDe(x.sin_cobertura, x.total) + ' del total', 'var(--warn)')}
+      </div>
+      <h2>Tiempos</h2>
+      <table class="ind"><tr><th>Etapa</th><th>Mediana</th><th>p90</th></tr>
+        ${filaT('Desde que se pide hasta asignar doctor', x.asignar_p50, x.asignar_p90)}
+        ${filaT('Desde asignado hasta que el doctor llega', x.llegar_p50, x.llegar_p90)}
+        ${filaT('Duración de la atención (llegada → finalizado)', x.atender_p50, x.atender_p90)}
+      </table>
+      <h2>Cancelaciones por motivo</h2>${motivos}
+      <h2>Por empresa</h2>${emp}
+      <h2>Demanda por hora del día</h2>${barras(d.por_hora, d.por_hora.map((_, i) => String(i)))}
+      <h2>Demanda por día de la semana</h2>${barras(d.por_dia, IND_DIAS)}`;
+  } catch (ex) { cont.innerHTML = '<div class="vacio">Sin conexión. Intenta de nuevo.</div>'; }
+}
+function indRango(dias){
+  const f = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const hoy = new Date(), ini = dias ? new Date(hoy.getTime() - (dias - 1) * 86400000) : new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+  document.getElementById('indDesde').value = f(ini); document.getElementById('indHasta').value = f(hoy);
+  cargarIndicadores();
+}
+document.getElementById('btnIndicadores').onclick = () => { document.getElementById('modalInd').style.display = 'flex'; cargarIndicadores(); };
+document.getElementById('btnCerrarInd').onclick = () => { document.getElementById('modalInd').style.display = 'none'; };
+document.getElementById('indAplicar').onclick = cargarIndicadores;
+document.getElementById('indRango7').onclick = () => indRango(7);
+document.getElementById('indRangoMes').onclick = () => indRango(0);
+
 document.getElementById('btnCerrarPrior').onclick = () => document.getElementById('modalPrior').style.display = 'none';
 document.getElementById('btnGuardarPrior').onclick = async () => {
   document.querySelectorAll('#priorBody input').forEach(inp => { priorDatos[+inp.dataset.i][inp.dataset.k] = inp.value; });
@@ -1002,7 +1321,17 @@ document.getElementById('btnGuardarPrior').onclick = async () => {
     const r = await MadAuth.fetch('/mad/admin/prioridades', { method:'POST', headers:{ 'Content-Type':'application/json' },
       body: JSON.stringify({ empresas: priorDatos }) });
     const d = await r.json();
-    msg.textContent = r.ok ? '✅ Guardado.' : (d.error || 'No se pudo guardar');
+    if (!r.ok){ msg.textContent = d.error || 'No se pudieron guardar los pesos'; return; }
+    const r2 = await MadAuth.fetch('/mad/admin/config-despacho', { method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify({
+        despacho_automatico: document.getElementById('cfgAuto').checked,
+        oferta_empresa_seg: Number(document.getElementById('cfgOfertaSeg').value),
+        asignar_min: Number(document.getElementById('cfgAsignarMin').value),
+        reparto: document.getElementById('cfgReparto').value,
+        aceptacion_automatica: document.getElementById('cfgAcepta').checked }) });
+    const d2 = await r2.json();
+    msg.textContent = r2.ok ? '✅ Guardado.' : (d2.error || 'No se pudo guardar el despacho');
+    if (r2.ok) cargar();
   } catch (e) { msg.textContent = 'Sin conexión.'; }
 };
 document.getElementById('btnNuevoServicio').onclick = abrirNuevoServicio;

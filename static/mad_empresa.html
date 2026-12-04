@@ -50,6 +50,13 @@
   .serv{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--border);border-left:5px solid var(--c);border-radius:8px;padding:9px 12px;margin-bottom:8px}
   .serv button{border:none;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer;color:#fff;background:var(--teal);font-size:13px}
   .serv button:disabled{opacity:.6}
+  #modalConv{display:none;position:fixed;inset:0;background:rgba(0,54,84,.45);z-index:2100;align-items:center;justify-content:center;padding:16px}
+  #modalConv .caja{background:#fff;border-radius:12px;width:100%;max-width:520px;max-height:88vh;overflow-y:auto;padding:18px}
+  .burbuja{max-width:85%;padding:8px 11px;border-radius:12px;margin:6px 0;font-size:14px}
+  .burbuja small{display:block;font-size:11px;opacity:.7;margin-top:2px}
+  .burbuja.cli{background:#e8f1fb;border-bottom-left-radius:3px}
+  .burbuja.doc{background:#e6f6ec;border-bottom-right-radius:3px;margin-left:auto}
+  .burbuja b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.03em}
   .pin-prov{width:32px;height:32px;border-radius:50%;border:3px solid var(--c);background:#fff;color:var(--c);
     font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.3)}
   .form-doc{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
@@ -66,6 +73,7 @@
 </style>
 </head>
 <body>
+<div id="avisoSonido" onclick="activarSonido()" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;text-align:center;padding:14px;font:600 16px system-ui,sans-serif;cursor:pointer">🔊 Toca aquí para activar el sonido de las alertas</div>
 <header>
   <div><h1 id="titulo">Mis doctores</h1><small id="quien"></small></div>
   <div style="display:flex;gap:8px">
@@ -109,6 +117,14 @@
     <div class="fila-titulo"><h2>Servicios en curso de mis doctores</h2></div>
     <div class="muted" style="margin-bottom:8px">Si un doctor no puede marcar su avance desde el celular, hazlo tú aquí.</div>
     <div id="listaServicios"></div>
+  </div>
+
+  <div class="card tabla">
+    <div class="fila-titulo"><h2>Servicios del rango</h2><span class="muted" id="notaServicios"></span></div>
+    <table>
+      <thead><tr><th>N°</th><th>Doctor</th><th>Tipo</th><th>Estado</th><th>Asignado</th><th>Llegó</th><th>Terminó</th><th>Conversación</th></tr></thead>
+      <tbody id="tServicios"></tbody>
+    </table>
   </div>
 
   <div class="card tabla">
@@ -165,6 +181,17 @@
   </div>
   <div class="muted" id="act"></div>
 </main>
+
+<div id="modalConv">
+  <div class="caja">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b style="font-size:16px" id="convTitulo">Conversación</b>
+      <button class="mini" id="convCerrar">✕ Cerrar</button>
+    </div>
+    <div class="muted" id="convSub" style="margin:4px 0 8px"></div>
+    <div id="convCuerpo"></div>
+  </div>
+</div>
 
 <div id="modalDoc">
   <div class="caja">
@@ -293,11 +320,48 @@ async function cargar(){
       ? d.por_dia.map(x => `<tr><td>${corta(x.fecha)}</td><td><b>${x.total}</b></td><td>${x.mad}</td><td>${x.ambulancia}</td></tr>`).join('')
       : '<tr><td colspan="4" class="muted" style="text-align:center;padding:16px">Sin servicios en este rango</td></tr>';
 
+    cargarServicios();
     $('act').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-PE');
   }catch(e){
     $('act').textContent = 'Sin conexión, reintentando…';
   }
 }
+
+/* ───────── Servicios del rango y conversación ───────── */
+const ETAPA = { asignado:'Asignado', en_camino:'En camino', llego:'Llegó', en_atencion:'En atención', finalizado:'Finalizado' };
+const hhmm = t => t ? new Date(t).toLocaleString('es-PE', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' }) : '—';
+
+async function cargarServicios(){
+  try{
+    const r = await MadAuth.fetch(`/mad/empresa/servicios?desde=${$('fDesde').value}&hasta=${$('fHasta').value}`, { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok) return;
+    $('notaServicios').textContent = d.servicios.length >= d.limite ? `Se muestran los ${d.limite} más recientes; el Excel trae todos.` : '';
+    $('tServicios').innerHTML = d.servicios.length ? d.servicios.map(x => `<tr>
+      <td><b>#${x.id}</b></td><td>${esc(x.doctor)}<br><span class="muted">${esc((x.distrito || '').toLowerCase())}</span></td>
+      <td>${x.tipo === 'AMBULANCIA' ? 'Ambulancia' : 'Médico'}</td><td>${ETAPA[x.estado] || esc(x.estado)}</td>
+      <td class="muted">${hhmm(x.asignado_en)}</td><td class="muted">${hhmm(x.llego_en)}</td><td class="muted">${hhmm(x.finalizado_en)}</td>
+      <td><button class="mini" data-conv="${x.id}">💬 ${x.mensajes ? 'Ver (' + x.mensajes + ')' : 'Sin mensajes'}</button></td></tr>`).join('')
+      : '<tr><td colspan="8" class="muted" style="text-align:center;padding:16px">Sin servicios en este rango</td></tr>';
+    $('tServicios').querySelectorAll('[data-conv]').forEach(b => b.onclick = () => verConversacion(Number(b.dataset.conv)));
+  }catch(e){}
+}
+
+async function verConversacion(id){
+  $('convTitulo').textContent = `Conversación · servicio #${id}`;
+  $('convSub').textContent = ''; $('convCuerpo').innerHTML = '<div class="muted">Cargando…</div>';
+  $('modalConv').style.display = 'flex';
+  try{
+    const r = await MadAuth.fetch(`/mad/empresa/solicitudes/${id}/conversacion`, { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok){ $('convCuerpo').innerHTML = `<div class="muted">${esc(d.error || 'No se pudo cargar')}</div>`; return; }
+    $('convSub').textContent = `${d.servicio.doctor || ''} · ${ETAPA[d.servicio.estado] || d.servicio.estado}`;
+    $('convCuerpo').innerHTML = d.mensajes.length ? d.mensajes.map(m =>
+      `<div class="burbuja ${m.de === 'doctor' ? 'doc' : 'cli'}"><b>${m.de === 'doctor' ? 'Doctor' : 'Cliente'}</b>${esc(m.texto)}<small>${hhmm(m.creado_en)}</small></div>`).join('')
+      : '<div class="muted">No hubo mensajes en este servicio.</div>';
+  }catch(e){ $('convCuerpo').innerHTML = '<div class="muted">Sin conexión.</div>'; }
+}
+$('convCerrar').onclick = () => { $('modalConv').style.display = 'none'; };
 
 /* ───────── Nuevo doctor ───────── */
 function mostrarCredencial(usuario, clave){
@@ -354,9 +418,13 @@ function pintarServicios(docs){
     return `<div class="serv" style="--c:${v[1]}">
       <div><b>${esc(x.nombre)}</b> · <span style="color:${v[1]};font-weight:700">${v[0]}</span><br>
         <span class="muted">Servicio #${x.servicio.id} · ${x.servicio.tipo === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio'}${x.servicio.distrito ? ' · ' + esc(x.servicio.distrito) : ''}</span></div>
-      ${sig ? `<button data-sid="${x.servicio.id}" data-nuevo="${sig[0]}" data-doc="${esc(x.nombre)}" data-txt="${sig[1]}">${sig[1]}</button>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button style="background:#fff;color:var(--navy);border:1px solid var(--border)" data-vconv="${x.servicio.id}">💬 Conversación</button>
+        ${sig ? `<button data-sid="${x.servicio.id}" data-nuevo="${sig[0]}" data-doc="${esc(x.nombre)}" data-txt="${sig[1]}">${sig[1]}</button>` : ''}
+      </div>
     </div>`;
   }).join('');
+  $('listaServicios').querySelectorAll('[data-vconv]').forEach(b => b.onclick = () => verConversacion(Number(b.dataset.vconv)));
   $('listaServicios').querySelectorAll('[data-sid]').forEach(b => b.onclick = async () => {
     const quehace = b.dataset.txt.replace(/^\S+\s/, '');
     if (!confirm(`¿${quehace} del servicio #${b.dataset.sid} (${b.dataset.doc})?`)) return;
@@ -509,13 +577,47 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden){ car
 /* ───────── Ofertas: aceptar y asignar doctor ───────── */
 let ofertasPrevias = new Set();
 let ofertasBloqueadas = false;     // mientras se elige doctor no se redibuja el panel
-function pitar(){
+// ── Alarma sonora fuerte (onda cuadrada, volumen máximo, ~5 s). El navegador exige un toque previo del usuario ──
+let ctxAudio = null;
+function _ctx(){
   try {
-    const c = new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.25, 0.5].forEach(t => { const o = c.createOscillator(), g = c.createGain();
-      o.connect(g); g.connect(c.destination); o.frequency.value = 880; g.gain.value = 0.2;
-      o.start(c.currentTime + t); o.stop(c.currentTime + t + 0.15); });
+    if (!ctxAudio) ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+    return ctxAudio;
+  } catch (e) { return null; }
+}
+function _avisoSonido(){
+  const b = document.getElementById('avisoSonido'); if (!b) return;
+  b.style.display = (ctxAudio && ctxAudio.state === 'running') ? 'none' : 'block';
+}
+function activarSonido(){
+  const c = _ctx(); if (!c) return;
+  const fin = () => { _avisoSonido(); };
+  try { const r = c.resume(); if (r && r.then) r.then(fin, fin); else fin(); } catch (e) { fin(); }
+  try { const o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.0001; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.05); } catch (e) {}
+}
+['pointerdown', 'touchstart', 'keydown', 'click'].forEach(ev => document.addEventListener(ev, activarSonido, { passive: true }));
+function pitar(){
+  const c = _ctx(); if (!c) return;
+  try {
+    if (c.state !== 'running') { c.resume(); }
+    const comp = c.createDynamicsCompressor();
+    comp.threshold.value = -24; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.1;
+    const master = c.createGain(); master.gain.value = 1.0;
+    comp.connect(master); master.connect(c.destination);
+    const t0 = c.currentTime + 0.05;
+    for (let i = 0; i < 10; i++) {                       // 10 pitidos alternando dos tonos agudos (≈5 s)
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'square'; o.frequency.value = (i % 2) ? 1175 : 880;
+      const ini = t0 + i * 0.5;
+      g.gain.setValueAtTime(0.0001, ini);
+      g.gain.linearRampToValueAtTime(1.0, ini + 0.01);
+      g.gain.setValueAtTime(1.0, ini + 0.34);
+      g.gain.linearRampToValueAtTime(0.0001, ini + 0.38);
+      o.connect(g); g.connect(comp);
+      o.start(ini); o.stop(ini + 0.4);
+    }
   } catch (e) {}
+  setTimeout(_avisoSonido, 300);
 }
 const mmss = n => `${Math.floor(n / 60)}:${p2(n % 60)}`;
 async function cargarOfertas(){

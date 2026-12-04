@@ -74,10 +74,10 @@ RADIO_MAXIMO_METROS = 40000     # radios de búsqueda: 5, 12.5, 20, 27.5, 35 y 4
 ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS = 45   # menor que el intervalo del scheduler (60 s)
 MAD_ALERTA_CELULARES = [c.strip() for c in os.environ.get("MAD_ALERTA_CELULARES", "").split(",") if c.strip()]
 # Cambiar este valor (y APP_VERSION en proveedor.html) cada vez que se publique una versión nueva del panel
-MAD_APP_VERSION = "2026-12-03.1"
+MAD_APP_VERSION = "2026-12-04.1"
 # Ubicación vieja tolerada: un doctor "disponible" recibe ofertas según su ÚLTIMA posición conocida mientras
 # no pase de este tiempo; pasado esto se desconecta solo. Con avisos push el doctor no necesita tener la app abierta.
-MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.0")      # versión vigente de la app Android (APK)
+MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.4")      # versión vigente de la app Android (APK)
 MAD_REABRIR_MIN = int(os.environ.get("MAD_REABRIR_MIN", "60"))   # minutos en que un servicio del call center sin cobertura se reabre si se conecta un doctor
 MAD_AUTODESCONEXION_MIN = int(os.environ.get("MAD_AUTODESCONEXION_MIN", "45"))
 MAD_SENAL_FRESCA_MIN = 5           # hasta aquí la posición se considera "en vivo"; los doctores con señal fresca van primero

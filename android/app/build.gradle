@@ -12,8 +12,8 @@ android {
         targetSdk 34
         // Al publicar una versión nueva: subir versionCode (+1) y versionName,
         // y poner el mismo versionName en la variable MAD_APK_VERSION de Cloud Run.
-        versionCode 2
-        versionName '1.1'
+        versionCode 3
+        versionName '1.2'
         // Dirección del sistema (sin barra final)
         buildConfigField 'String', 'BASE_URL', '"https://sntspe.com"'
     }

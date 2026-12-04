@@ -34,7 +34,6 @@ import hmac
 from main_mad import mad_router
 from compras import compras_router
 
-from urllib.parse import quote
 import google.auth
 from google.auth.transport import requests as google_auth_requests
 from openpyxl.styles import Font, PatternFill, Alignment
@@ -56,6 +55,19 @@ DANACONNECT_URL  = "https://appserv.danaconnect.com/api/1.0/rest/conversation/51
 DANACONNECT_AUTH = os.environ["DANACONNECT_AUTH"]
 #WHATSAPP_URL     = "wa.me/51955973936"
 WHATSAPP_URL     = "sanitasperu.com/?ac=1"
+# Destino de los enlaces cortos (/ps/, /s/): el webchat del sitio. ?ac=1 abre el panel solo; ?intent=<clave> lo
+# abre ya en una opción del menú (ver INTENCIONES en widget.js / main.py de webchat-api).
+WEBCHAT_URL      = os.environ.get("WEBCHAT_URL", "https://www.sanitasperu.com/")
+
+
+def _url_webchat(intencion=None):
+    sep = "&" if "?" in WEBCHAT_URL else "?"
+    url = f"{WEBCHAT_URL}{sep}ac=1"
+    if intencion:
+        url += f"&intent={intencion}"
+    return url
+
+
 ESTADOS_VALIDOS = {"NUEVO", "ASIGNADO", "EN_PROCESO", "RESUELTO", "CERRADO"}
 
 WHATSAPP_CLOUD_API_VERSION = "v21.0"
@@ -5717,11 +5729,11 @@ def handle_mantenimiento_social(request):
         whatsapp_destino = (request.form.get("whatsapp_destino") or "").strip()
         mensaje_prellenado = (request.form.get("mensaje_prellenado") or "").strip()
         og_title = (request.form.get("og_title") or "Sanitas Perú").strip()
-        og_description = (request.form.get("og_description") or "Contáctanos por WhatsApp").strip()
+        og_description = (request.form.get("og_description") or "Chatea con nosotros").strip()
         og_image = (request.form.get("og_image") or "").strip()
 
-        if not nombre or not whatsapp_destino:
-            mensaje_resultado = '<p class="msg-error">Nombre y WhatsApp destino son obligatorios.</p>'
+        if not nombre:
+            mensaje_resultado = '<p class="msg-error">El nombre identificador es obligatorio.</p>'
         else:
             code = _generar_code_social(nombre)
             conn = get_connection()
@@ -5793,14 +5805,14 @@ def handle_mantenimiento_social(request):
           <option value="TIKTOK">TikTok</option>
           <option value="OTRO">Otro</option>
         </select>
-        <label>WhatsApp destino (código país + número, sin +)</label>
-        <input type="text" name="whatsapp_destino" placeholder="51955973936" required>
-        <label>Mensaje prellenado (opcional, se abrirá ya escrito en WhatsApp)</label>
-        <textarea name="mensaje_prellenado" rows="2" placeholder="Hola, vengo de Instagram y quiero información sobre..."></textarea>
+        <label>WhatsApp destino (ya no se usa: el enlace abre el webchat; déjalo vacío)</label>
+        <input type="text" name="whatsapp_destino" placeholder="(opcional, sin efecto)">
+        <label>Mensaje prellenado (ya no se usa con el webchat)</label>
+        <textarea name="mensaje_prellenado" rows="2" placeholder="(opcional, sin efecto)"></textarea>
         <label>OG Title (título de la vista previa al compartir)</label>
         <input type="text" name="og_title" value="Sanitas Perú">
         <label>OG Description</label>
-        <input type="text" name="og_description" value="Contáctanos por WhatsApp">
+        <input type="text" name="og_description" value="Chatea con nosotros">
         <label>OG Image (URL pública de imagen, opcional)</label>
         <input type="text" name="og_image" placeholder="https://storage.googleapis.com/.../imagen.jpg">
         <button type="submit">Crear enlace</button>
@@ -6037,10 +6049,9 @@ def handle_redirect_social(code, request):
     base_url = os.environ.get("BASE_URL", "https://sntspe.com")
     url_canonica = f"{base_url}/s/{code}"
 
-    texto_wa = quote(mensaje_prellenado) if mensaje_prellenado else ""
-    url_destino = f"https://wa.me/{whatsapp_destino}"
-    if texto_wa:
-        url_destino += f"?text={texto_wa}"
+    # Ya no hay WhatsApp: abre el webchat del sitio (el mensaje prellenado y el número ya no se usan).
+    url_destino = _url_webchat()
+    url_destino_html = url_destino.replace("&", "&amp;")
 
     # ── Meta tags de imagen: cache-busting + dimensiones + twitter:image ──
     # Sin twitter:image algunos clientes arman la tarjeta sin imagen aunque
@@ -6065,7 +6076,7 @@ def handle_redirect_social(code, request):
   <meta property="og:url" content="{url_canonica}">
   <meta property="og:site_name" content="Sanitas Perú">
   <meta property="og:title" content="{og_title or 'Sanitas Perú'}">
-  <meta property="og:description" content="{og_description or 'Contáctanos por WhatsApp'}">
+  <meta property="og:description" content="{og_description or 'Chatea con nosotros'}">
   {imagen_meta}
   <meta name="twitter:card" content="summary_large_image">
   <title>{og_title or 'Sanitas Perú'}</title>
@@ -6079,7 +6090,7 @@ def handle_redirect_social(code, request):
     }}
     window.location.href = "{url_destino}";
   </script>
-  <p>Redirigiendo a WhatsApp... <a href="{url_destino}">Haz clic aquí si no eres redirigido.</a></p>
+  <p>Redirigiendo al chat de Sanitas... <a href="{url_destino_html}">Haz clic aquí si no eres redirigido.</a></p>
 </body>
 </html>"""
     return html, 200
@@ -12529,12 +12540,11 @@ def handle_redirect_programa_salud(code, request):
     try:
         with conn.cursor() as cur:
             cur.execute("""
-                SELECT whatsapp_destino FROM programa_salud_links WHERE code = %s
+                SELECT 1 FROM programa_salud_links WHERE code = %s
             """, (code,))
             row = cur.fetchone()
             if not row:
                 return "Enlace no encontrado", 404
-            whatsapp_destino = row[0]
 
             cur.execute("""
                 UPDATE programa_salud_links SET
@@ -12552,8 +12562,9 @@ def handle_redirect_programa_salud(code, request):
     base_url = os.environ.get("BASE_URL", "https://sntspe.com")
     url_canonica = f"{base_url}/ps/{code}"
 
-    texto_wa = quote("Quiero inscribirme a programas")
-    url_destino = f"https://wa.me/{whatsapp_destino}?text={texto_wa}"
+    # Ya no hay WhatsApp: abre el webchat directo en la inscripción a Programas de Salud.
+    url_destino = _url_webchat("programas_salud")
+    url_destino_html = url_destino.replace("&", "&amp;")
 
     if IMAGEN_OG_PROGRAMAS_SALUD:
         img_url_meta = f"{IMAGEN_OG_PROGRAMAS_SALUD}?v={int(time.time())}"
@@ -12586,7 +12597,7 @@ def handle_redirect_programa_salud(code, request):
     }}
     window.location.href = "{url_destino}";
   </script>
-  <p>Redirigiendo a WhatsApp... <a href="{url_destino}">Haz clic aquí si no eres redirigido.</a></p>
+  <p>Redirigiendo al chat de Sanitas... <a href="{url_destino_html}">Haz clic aquí si no eres redirigido.</a></p>
 </body>
 </html>"""
     return html, 200

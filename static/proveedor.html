@@ -167,6 +167,10 @@
   .msgs-cliente b{ display:block; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#0057b8; margin-bottom:4px; }
   .msgs-cliente div{ padding:3px 0; border-top:1px solid #d3e3f6; }
   .msgs-cliente small{ color:#6b7a82; }
+  .msgs-cliente .m-doc{ background:#e6f6ec; border-top:1px solid #c5e6d0; border-radius:6px; padding:3px 8px; margin-top:3px; text-align:right; }
+  .msgs-cliente .m-cli{ padding:3px 0; }
+  .msgs-cliente .quien{ font-weight:700; font-size:11px; text-transform:uppercase; letter-spacing:.03em; margin-right:4px; }
+  .msgs-cliente .m-doc .quien{ color:#1f7a45; } .msgs-cliente .m-cli .quien{ color:#0057b8; }
   .datos-clinicos b{ display:block; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8a6410; margin-top:6px; }
   .datos-clinicos b:first-child{ margin-top:0; }
   .datos-clinicos .alergia{ color:var(--rojo); font-weight:700; }
@@ -253,6 +257,7 @@
 </style>
 </head>
 <body>
+<div id="avisoSonido" onclick="activarSonido()" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;text-align:center;padding:14px;font:600 16px system-ui,sans-serif;cursor:pointer">🔊 Toca aquí para activar el sonido de las alertas</div>
 
 <div class="shell">
 
@@ -306,9 +311,6 @@
 
       <div id="contenedorDinamico"></div>
 
-      <div class="ayuda">
-        <a href="tel:+5112191919">¿Problemas? Llamar a Central Sanitas · 219-1919</a>
-      </div>
       <div class="ayuda" style="margin-top:16px">
         <button class="btn-hist" id="btnRecargar" style="background:#fff;color:var(--azul-claro);border:2px solid var(--borde)">🔄 Actualizar app</button>
         <div style="font-size:16px;color:var(--texto-mute);margin-top:8px">Versión <span id="txtVersion"></span></div>
@@ -359,7 +361,52 @@
    CONFIG
    ========================================================= */
 const API_BASE = window.location.origin;
-const APP_VERSION = "2026-11-24.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
+// ── Alarma sonora fuerte (onda cuadrada, volumen máximo, ~5 s). El navegador exige un toque previo del usuario ──
+let ctxAudio = null;
+function _ctx(){
+  try {
+    if (!ctxAudio) ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+    return ctxAudio;
+  } catch (e) { return null; }
+}
+function _avisoSonido(){
+  if (window.MadNativo) return;
+  const b = document.getElementById('avisoSonido'); if (!b) return;
+  b.style.display = (ctxAudio && ctxAudio.state === 'running') ? 'none' : 'block';
+}
+function activarSonido(){
+  const c = _ctx(); if (!c) return;
+  const fin = () => { _avisoSonido(); };
+  try { const r = c.resume(); if (r && r.then) r.then(fin, fin); else fin(); } catch (e) { fin(); }
+  try { const o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.0001; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.05); } catch (e) {}
+}
+['pointerdown', 'touchstart', 'keydown', 'click'].forEach(ev => document.addEventListener(ev, activarSonido, { passive: true }));
+function pitar(){
+  if (window.MadNativo) return;                            // en la app Android suena la alarma nativa
+  const c = _ctx(); if (!c) return;
+  try {
+    if (c.state !== 'running') { c.resume(); }
+    const comp = c.createDynamicsCompressor();
+    comp.threshold.value = -24; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.1;
+    const master = c.createGain(); master.gain.value = 1.0;
+    comp.connect(master); master.connect(c.destination);
+    const t0 = c.currentTime + 0.05;
+    for (let i = 0; i < 10; i++) {                       // 10 pitidos alternando dos tonos agudos (≈5 s)
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'square'; o.frequency.value = (i % 2) ? 1175 : 880;
+      const ini = t0 + i * 0.5;
+      g.gain.setValueAtTime(0.0001, ini);
+      g.gain.linearRampToValueAtTime(1.0, ini + 0.01);
+      g.gain.setValueAtTime(1.0, ini + 0.34);
+      g.gain.linearRampToValueAtTime(0.0001, ini + 0.38);
+      o.connect(g); g.connect(comp);
+      o.start(ini); o.stop(ini + 0.4);
+    }
+  } catch (e) {}
+  setTimeout(_avisoSonido, 300);
+}
+let ultimaOfertaSonada = null, ultimoAsignadoSonado = null;
+const APP_VERSION = "2026-12-04.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
 const POLL_INTERVAL_MS = 8000;
 const UBICACION_INTERVAL_ACTIVO_MS = 10000;   // mientras está disponible: cada 10 s
 
@@ -500,7 +547,7 @@ function revisarVersion(data) {
   }
   document.getElementById('avisoVersion').style.display = 'block';
 }
-document.getElementById('btnActualizarApp').onclick = () => location.reload();
+document.getElementById('btnActualizarApp').onclick = () => { location.replace(location.pathname + '?r=' + Date.now()); };   // el parámetro evita que el WebView use la página guardada
 document.getElementById('btnRecargar').onclick = () => location.reload();
 document.getElementById('txtVersion').textContent = APP_VERSION;
 
@@ -524,6 +571,7 @@ function renderContenido(data) {
 
   if (data.oferta_pendiente) {
     try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) {}
+    { const oid = data.oferta_pendiente.oferta_id; if (oid !== ultimaOfertaSonada) { ultimaOfertaSonada = oid; pitar(); } }
     cont.innerHTML = renderOferta(data.oferta_pendiente);
     document.getElementById("btnAceptarOferta").onclick = () => responderOferta(data.oferta_pendiente.oferta_id, true);
     document.getElementById("btnRechazarOferta").onclick = () => responderOferta(data.oferta_pendiente.oferta_id, false);
@@ -534,7 +582,7 @@ function renderContenido(data) {
     { const ms = data.servicio_activo.mensajes_cliente || []; const u = ms.length ? ms[ms.length - 1].id : 0;
       if (ultimoMsgCliente !== null && u > ultimoMsgCliente) { try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {} }
       ultimoMsgCliente = Math.max(ultimoMsgCliente || 0, u); }
-    if (data.servicio_activo.estado === 'asignado') { try { if (navigator.vibrate) navigator.vibrate([400, 200, 400]); } catch (e) {} }
+    if (data.servicio_activo.estado === 'asignado') { if (data.servicio_activo.solicitud_id !== ultimoAsignadoSonado) { ultimoAsignadoSonado = data.servicio_activo.solicitud_id; pitar(); } try { if (navigator.vibrate) navigator.vibrate([400, 200, 400]); } catch (e) {} }
     cont.innerHTML = renderServicioActivo(data.servicio_activo);
     inicializarMapaServicio(data.servicio_activo);
     const btnInformar = document.getElementById("btnInformar");
@@ -604,7 +652,14 @@ function renderServicioActivo(servicio) {
         ${servicio.alergias ? `<b>Alergias a medicamentos</b><span class="alergia">${esc(servicio.alergias)}</span>` : ''}
         ${servicio.copago_monto != null ? `<b>Copago a cobrar</b>S/ ${esc(Number(servicio.copago_monto).toFixed(2))} · ${esc(({efectivo:'Efectivo',tarjeta:'Tarjeta',yape_plin:'Yape / Plin'})[servicio.forma_pago] || '')}` : ''}
       </div>` : ''}
-      ${(servicio.mensajes_cliente || []).length ? `<div class="msgs-cliente"><b>💬 Mensajes del cliente</b>${servicio.mensajes_cliente.map(m => `<div>${esc(m.texto)} <small>${m.creado_en ? esc(new Date(m.creado_en).toLocaleTimeString('es-PE', {hour:'2-digit', minute:'2-digit', timeZone:'America/Lima'})) : ''}</small></div>`).join('')}</div>` : ''}
+      ${(() => {
+        const conv = servicio.conversacion || (servicio.mensajes_cliente || []).map(m => ({ de:'cliente', texto:m.texto, creado_en:m.creado_en }));
+        if (!conv.length) return '';
+        const hora = c => c ? esc(new Date(c).toLocaleTimeString('es-PE', {hour:'2-digit', minute:'2-digit', timeZone:'America/Lima'})) : '';
+        return `<div class="msgs-cliente"><b>💬 Conversación con el cliente</b>${conv.map(m => m.de === 'doctor'
+          ? `<div class="m-doc"><span class="quien">Tú</span>${esc(m.texto)} <small>${hora(m.creado_en)}</small></div>`
+          : `<div class="m-cli"><span class="quien">Cliente</span>${esc(m.texto)} <small>${hora(m.creado_en)}</small></div>`).join('')}</div>`;
+      })()}
       ${['asignado','en_camino','llego'].includes(servicio.estado) ? `<button class="btn-informar" id="btnInformar">📣 Informar al cliente</button>` : ''}
       <div id="mapaServicio"></div>
       <div class="botones-accion">

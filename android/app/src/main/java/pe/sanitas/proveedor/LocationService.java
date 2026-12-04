@@ -13,6 +13,11 @@ import android.content.pm.ServiceInfo;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -33,6 +38,8 @@ import java.util.Locale;
 /**
  * Servicio en primer plano: mientras el doctor está "disponible" envía su ubicación al sistema cada 15 s
  * (con la app minimizada o el celular bloqueado) y avisa con una notificación cuando llega una oferta.
+ * Además hace sonar una ALARMA a volumen máximo (canal de alarmas, que no depende del volumen de notificaciones
+ * ni queda silenciada por el modo "no molestar") para que el doctor la escuche aunque no mire el celular.
  */
 public class LocationService extends Service implements LocationListener {
     private static final String CANAL_SERVICIO = "ubicacion";
@@ -41,6 +48,7 @@ public class LocationService extends Service implements LocationListener {
     private static final int ID_OFERTA = 2;
     private static final long INTERVALO_MS = 15000;
     private static final long POSICION_MAX_EDAD_MS = 60000;
+    private static final int ALARMA_SEGUNDOS = 25;          // cuánto suena la alarma si el doctor no la atiende
 
     private HandlerThread hilo;
     private Handler handler;
@@ -50,6 +58,13 @@ public class LocationService extends Service implements LocationListener {
     private long ultimaOfertaAvisada = -1;
     private long ultimoServicioAvisado = -1;
     private boolean corriendo = false;
+
+    // ── alarma sonora ──
+    private MediaPlayer alarma;
+    private int volumenAlarmaPrevio = -1;
+    private final Runnable pararAlarmaTarea = new Runnable() {
+        @Override public void run() { pararAlarma(); }
+    };
 
     private final Runnable ciclo = new Runnable() {
         @Override public void run() {
@@ -137,14 +152,17 @@ public class LocationService extends Service implements LocationListener {
             detener();
             return;
         }
+        boolean hayAlertaVigente = false;
         JSONObject of = j.optJSONObject("oferta_pendiente");
         if (of != null) {
+            hayAlertaVigente = true;
             long id = of.optLong("oferta_id", -1);
             if (id != ultimaOfertaAvisada) {
                 ultimaOfertaAvisada = id;
                 String tipo = "AMBULANCIA".equals(of.optString("tipo_servicio")) ? "Ambulancia" : "Médico a domicilio";
                 String distrito = of.optString("distrito", "");
                 avisoOferta("Nueva solicitud: " + tipo, (distrito.isEmpty() ? "Cerca de ti" : distrito) + ". Toca para responder.");
+                sonarFuerte();
             }
         } else {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
@@ -154,14 +172,19 @@ public class LocationService extends Service implements LocationListener {
         // Servicio asignado por la empresa: avisa una sola vez por solicitud
         JSONObject sv = j.optJSONObject("servicio_activo");
         if (sv != null && "asignado".equals(sv.optString("estado"))) {
+            hayAlertaVigente = true;
             long sid = sv.optLong("solicitud_id", -1);
             if (sid != ultimoServicioAvisado) {
                 ultimoServicioAvisado = sid;
                 String tipo = "AMBULANCIA".equals(sv.optString("tipo_servicio")) ? "Ambulancia" : "Médico a domicilio";
                 String distrito = sv.optString("distrito", "");
                 avisoOferta("Te asignaron un servicio: " + tipo, (distrito.isEmpty() ? "" : distrito + ". ") + "Abre la app para ver los datos.");
+                sonarFuerte();
             }
         }
+
+        // Sin oferta ni servicio nuevo por atender: la alarma se corta (el doctor ya respondió o venció)
+        if (!hayAlertaVigente) pararAlarma();
     }
 
     private int http(String metodo, String ruta, String token, String body, StringBuilder salida) throws Exception {
@@ -196,8 +219,60 @@ public class LocationService extends Service implements LocationListener {
     }
 
     private void detener() {
+        pararAlarma();
         getSharedPreferences(Nativo.PREFS, MODE_PRIVATE).edit().remove(Nativo.K_TOKEN).apply();
         stopSelf();
+    }
+
+    // ───────────── alarma a volumen máximo ─────────────
+    /** Sube el volumen de ALARMAS al máximo y reproduce el tono de alarma en bucle ALARMA_SEGUNDOS segundos. */
+    private synchronized void sonarFuerte() {
+        pararAlarma();
+        try {
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            volumenAlarmaPrevio = am.getStreamVolume(AudioManager.STREAM_ALARM);
+            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
+
+            Uri tono = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (tono == null) tono = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            if (tono == null) tono = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+
+            MediaPlayer mp = new MediaPlayer();
+            mp.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+            mp.setDataSource(this, tono);
+            mp.setLooping(true);
+            mp.setVolume(1f, 1f);
+            mp.prepare();
+            mp.start();
+            alarma = mp;
+            if (handler != null) {
+                handler.removeCallbacks(pararAlarmaTarea);
+                handler.postDelayed(pararAlarmaTarea, ALARMA_SEGUNDOS * 1000L);
+            }
+        } catch (Exception e) {
+            pararAlarma();                            // si algo falla queda el sonido normal de la notificación
+        }
+    }
+
+    private synchronized void pararAlarma() {
+        try {
+            if (alarma != null) {
+                try { if (alarma.isPlaying()) alarma.stop(); } catch (Exception ignorada) { }
+                alarma.release();
+            }
+        } catch (Exception ignorada) { }
+        alarma = null;
+        if (handler != null) handler.removeCallbacks(pararAlarmaTarea);
+        if (volumenAlarmaPrevio >= 0) {               // se devuelve el volumen que tenía el doctor
+            try {
+                ((AudioManager) getSystemService(Context.AUDIO_SERVICE))
+                        .setStreamVolume(AudioManager.STREAM_ALARM, volumenAlarmaPrevio, 0);
+            } catch (Exception ignorada) { }
+            volumenAlarmaPrevio = -1;
+        }
     }
 
     // ───────────── notificaciones ─────────────
@@ -249,6 +324,7 @@ public class LocationService extends Service implements LocationListener {
     @Override
     public void onDestroy() {
         corriendo = false;
+        pararAlarma();
         try { if (lm != null) lm.removeUpdates(this); } catch (Exception ignorada) { }
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Exception ignorada) { }
         if (hilo != null) hilo.quitSafely();

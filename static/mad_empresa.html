@@ -76,7 +76,11 @@
 <div id="avisoSonido" onclick="activarSonido()" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;text-align:center;padding:14px;font:600 16px system-ui,sans-serif;cursor:pointer">🔊 Toca aquí para activar el sonido de las alertas</div>
 <header>
   <div><h1 id="titulo">Mis doctores</h1><small id="quien"></small></div>
-  <div style="display:flex;gap:8px">
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <label id="cajaVolumen" style="display:flex;align-items:center;gap:6px;font-size:13px" title="Volumen del aviso de servicios nuevos">
+      🔊 <input type="range" id="volAlarma" min="1" max="10" step="1" style="width:90px"><b id="volTxt" style="min-width:14px">8</b>
+      <button class="btn sec" id="btnProbarSonido" type="button">Probar</button>
+    </label>
     <button class="btn" id="btnRefrescar">🔄 Actualizar</button>
     <button class="btn sec" id="btnSalir">Salir</button>
   </div>
@@ -286,7 +290,7 @@ async function cargar(){
       let [txt, col] = ESTADO[x.estado] || ESTADO.desconectado;
       if (!x.usuario_activo){ txt = 'Cuenta inactiva'; col = '#9aa5ab'; }
       else if (['disponible','en_oferta','ocupado'].includes(x.estado) && (x.minutos_senal == null || x.minutos_senal > 5)){ txt = 'Señal antigua'; col = '#9aa5ab'; }
-      const pendiente = x.usuario_activo && !x.totp_activo ? '<br><span class="muted">⏳ Pendiente de primer ingreso</span>' : '';
+      const pendiente = x.usuario_activo && !x.totp_activo && !x.ultimo_login ? '<br><span class="muted">⏳ Pendiente de primer ingreso</span>' : '';
       return `<tr>
         <td><b>${esc(x.nombre)}</b><br><span class="muted">@${esc(x.usuario || '')} · ${esc(x.tipo_servicio)}${x.cmp ? ' · CMP ' + esc(x.cmp) : (x.tipo_servicio !== 'AMBULANCIA' ? ' · <b style="color:#b8433a">Sin CMP</b>' : '')}</span></td>
         <td><span class="badge" style="background:${col}">${txt}</span>${pendiente}</td>
@@ -576,9 +580,27 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden){ car
 
 /* ───────── Ofertas: aceptar y asignar doctor ───────── */
 let ofertasPrevias = new Set();
+// Ajustes del aviso: los fija Sanitas desde el monitor; el volumen lo puede regular cada empresa en su equipo (se guarda en este navegador)
+let alarmaCfg = { activa: true, volumen: 8, sirena: true, continua: true };
+function volumenLocal(){ try { const v = Number(localStorage.getItem('mad_alarma_vol')); return v >= 1 && v <= 10 ? v : null; } catch (e) { return null; } }
+function cfgAlarmaEfectiva(){ return Object.assign({}, alarmaCfg, { volumen: volumenLocal() || alarmaCfg.volumen }); }
+let _ctrlVolListo = false;
+function iniciarControlVolumen(){
+  const rng = $('volAlarma'); if (!rng) return;
+  if (!_ctrlVolListo) {
+    _ctrlVolListo = true;
+    rng.oninput = () => {
+      try { localStorage.setItem('mad_alarma_vol', rng.value); } catch (e) {}
+      $('volTxt').textContent = rng.value; alarmaVolumen(rng.value);
+    };
+    $('btnProbarSonido').onclick = () => { activarSonido(); alarmaIniciar(Object.assign(cfgAlarmaEfectiva(), { continua: false }), 3); };
+  }
+  if (document.activeElement !== rng) { rng.value = volumenLocal() || alarmaCfg.volumen; $('volTxt').textContent = rng.value; }
+  const caja = $('cajaVolumen'); if (caja) caja.style.display = alarmaCfg.activa ? 'flex' : 'none';
+}
 let ofertasBloqueadas = false;     // mientras se elige doctor no se redibuja el panel
-// ── Alarma sonora fuerte (onda cuadrada, volumen máximo, ~5 s). El navegador exige un toque previo del usuario ──
-let ctxAudio = null;
+// ── Aviso sonoro: sirena (o pitidos) con volumen configurable. El navegador exige un toque previo del usuario ──
+let ctxAudio = null, alarmaNodos = null, alarmaTimer = null, alarmaPitidos = null, alarmaCerradaPorTiempo = false, alarmaVol = 0.8;
 function _ctx(){
   try {
     if (!ctxAudio) ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
@@ -596,27 +618,47 @@ function activarSonido(){
   try { const o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.0001; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.05); } catch (e) {}
 }
 ['pointerdown', 'touchstart', 'keydown', 'click'].forEach(ev => document.addEventListener(ev, activarSonido, { passive: true }));
-function pitar(){
+const _gananciaVol = v => 0.1 + 0.9 * (Math.max(1, Math.min(10, Number(v) || 8)) - 1) / 9;     // nivel 1..10 → 0.1..1.0
+function alarmaSonando(){ return !!(alarmaNodos || alarmaPitidos); }
+function alarmaVolumen(v){ alarmaVol = _gananciaVol(v); if (alarmaNodos) { try { alarmaNodos.master.gain.value = alarmaVol; } catch (e) {} } }
+function alarmaDetener(){
+  if (alarmaTimer) { clearTimeout(alarmaTimer); alarmaTimer = null; }
+  if (alarmaPitidos) { clearInterval(alarmaPitidos); alarmaPitidos = null; }
+  if (alarmaNodos) {
+    const n = alarmaNodos; alarmaNodos = null;
+    try { n.master.gain.setTargetAtTime(0, ctxAudio.currentTime, 0.03); n.o.stop(ctxAudio.currentTime + 0.25); n.lfo.stop(ctxAudio.currentTime + 0.25); } catch (e) {}
+  }
+}
+/** cfg = {volumen 1..10, sirena, continua}. Continua: suena hasta alarmaDetener() (tope de seguridad 10 min). */
+function alarmaIniciar(cfg, segundos){
   const c = _ctx(); if (!c) return;
+  alarmaDetener();
+  alarmaCerradaPorTiempo = false;
+  try { if (c.state !== 'running') c.resume(); } catch (e) {}
+  alarmaVol = _gananciaVol(cfg.volumen);
   try {
-    if (c.state !== 'running') { c.resume(); }
-    const comp = c.createDynamicsCompressor();
-    comp.threshold.value = -24; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.1;
-    const master = c.createGain(); master.gain.value = 1.0;
-    comp.connect(master); master.connect(c.destination);
-    const t0 = c.currentTime + 0.05;
-    for (let i = 0; i < 10; i++) {                       // 10 pitidos alternando dos tonos agudos (≈5 s)
-      const o = c.createOscillator(), g = c.createGain();
-      o.type = 'square'; o.frequency.value = (i % 2) ? 1175 : 880;
-      const ini = t0 + i * 0.5;
-      g.gain.setValueAtTime(0.0001, ini);
-      g.gain.linearRampToValueAtTime(1.0, ini + 0.01);
-      g.gain.setValueAtTime(1.0, ini + 0.34);
-      g.gain.linearRampToValueAtTime(0.0001, ini + 0.38);
-      o.connect(g); g.connect(comp);
-      o.start(ini); o.stop(ini + 0.4);
+    if (cfg.sirena) {
+      // Sirena: onda cuadrada que sube y baja entre ~900 y ~2800 Hz (zona donde más sensible es el oído y mejor suenan los parlantes)
+      const master = c.createGain(); master.gain.value = alarmaVol; master.connect(c.destination);
+      const o = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain();
+      o.type = 'square'; o.frequency.value = 1850;
+      lfo.type = 'sine'; lfo.frequency.value = 0.9; lg.gain.value = 950;
+      lfo.connect(lg); lg.connect(o.frequency); o.connect(master);
+      o.start(); lfo.start();
+      alarmaNodos = { o, lfo, master };
+    } else {
+      let i = 0;
+      const pitar1 = () => {
+        const t = c.currentTime + 0.02, o = c.createOscillator(), g = c.createGain();
+        o.type = 'square'; o.frequency.value = (i++ % 2) ? 1175 : 880;
+        g.gain.setValueAtTime(alarmaVol, t); g.gain.setValueAtTime(alarmaVol, t + 0.3); g.gain.linearRampToValueAtTime(0.0001, t + 0.34);
+        o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.36);
+      };
+      pitar1(); alarmaPitidos = setInterval(pitar1, 500);
     }
-  } catch (e) {}
+  } catch (e) { return; }
+  const seg = segundos || (cfg.continua ? 600 : 6);
+  alarmaTimer = setTimeout(() => { alarmaDetener(); alarmaCerradaPorTiempo = true; }, seg * 1000);
   setTimeout(_avisoSonido, 300);
 }
 const mmss = n => `${Math.floor(n / 60)}:${p2(n % 60)}`;
@@ -631,7 +673,12 @@ async function cargarOfertas(){
   const nom = t => t === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio';
   const cuando = x => x.programada_para ? ` · 📅 ${new Date(x.programada_para).toLocaleString('es-PE', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'})}` : '';
   const ids = new Set(d.pendientes.map(x => 'o' + x.oferta_id).concat(d.por_asignar.map(x => 's' + x.solicitud_id)));
-  if ([...ids].some(i => !ofertasPrevias.has(i))) { pitar(); try { if (navigator.vibrate) navigator.vibrate([300,150,300]); } catch (e) {} }
+  alarmaCfg = d.alarma || alarmaCfg;
+  iniciarControlVolumen();
+  const hayNuevo = [...ids].some(i => !ofertasPrevias.has(i));
+  if (hayNuevo) { try { if (navigator.vibrate) navigator.vibrate([300,150,300]); } catch (e) {} }
+  if (!alarmaCfg.activa || !ids.size) { alarmaDetener(); alarmaCerradaPorTiempo = false; }
+  else if (hayNuevo || (alarmaCfg.continua && !alarmaSonando() && !alarmaCerradaPorTiempo)) alarmaIniciar(cfgAlarmaEfectiva());
   ofertasPrevias = ids;
   $('panelOfertas').style.display = ids.size ? 'block' : 'none';
   const a = d.pendientes.map(x => `

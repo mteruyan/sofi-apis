@@ -198,7 +198,21 @@
           </select></label>
         <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="cfgAcepta" style="margin-top:2px">
           <span>La empresa recibe el servicio ya tomado (solo asigna doctor, sin tener que aceptar)</span></label>
+      
       </div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--border)">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:700;font-size:14px;cursor:pointer">
+          <input type="checkbox" id="cfgAlarmaOn" style="width:18px;height:18px"> 🔔 Aviso sonoro de servicio nuevo (portal de empresas y app del doctor)
+        </label>
+        <div id="cfgAlarmaOpc" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;font-size:12px;margin-top:8px">
+          <label>Volumen del aviso: <b id="cfgAlarmaVolTxt">8</b> / 10<br>
+            <input type="range" id="cfgAlarmaVol" min="1" max="10" step="1" style="width:100%"></label>
+          <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="cfgAlarmaSirena" style="margin-top:2px">
+            <span>Sonido de sirena (si se apaga, suenan pitidos)</span></label>
+          <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="cfgAlarmaCont" style="margin-top:2px">
+            <span>Que suene hasta que la empresa o el doctor responda, o venza la oferta (si se apaga, suena solo unos segundos)</span></label>
+        </div>
+        <div class="muted" style="margin-top:4px">Cada empresa puede bajar o subir el volumen en su propio equipo. El volumen del celular del doctor se regula aquí (requiere la app Android 1.5 o más nueva).</div></div>
       <div class="muted" style="margin-top:8px">Si la empresa no actúa a tiempo, el servicio pasa a la siguiente. Con el despacho apagado las solicitudes quedan esperando y las ofreces tú desde el monitor.</div>
     </div>
     <div class="muted" style="margin-bottom:10px"><b>Peso de cada empresa</b>: con reparto proporcional, 60 / 30 / 10 equivale a que de cada 10 servicios aproximadamente 6, 3 y 1 se ofrezcan primero a cada una (solo cuentan las que tienen un doctor conectado a su alcance; a igual puntaje, la más cercana). Peso 0 = no recibe. Lo mismo vale para ambulancias.</div>
@@ -982,7 +996,7 @@ async function cargarUsuarios(){
      <div class="prov">
        <div>
          <b>${esc(u.nombre)}</b> <span class="muted">@${esc(u.usuario)} · ${esc(u.rol)}${u.tipo_servicio ? ' · ' + esc(u.tipo_servicio) : ''}${u.cmp ? ' · CMP ' + esc(u.cmp) : (u.rol === 'proveedor' && u.tipo_servicio !== 'AMBULANCIA' ? ' · <b style="color:var(--danger)">Sin CMP</b>' : '')}${etiquetaEmpresa}</span><br>
-         <span class="muted">${u.activo ? '✅ Activo' : '⛔ Inactivo'} · ${u.totp_activo ? '🔐 2FA activo' : '⚠️ Sin 2FA'}${u.bloqueado ? ' · 🔒 Bloqueado' : ''} · último ingreso: ${u.ultimo_login ? new Date(u.ultimo_login).toLocaleString('es-PE') : '—'}</span>${u.rol === 'proveedor' ? `<br><span class="muted">${estadoCelular(u)}</span>` : ''}
+         <span class="muted">${u.activo ? '✅ Activo' : '⛔ Inactivo'} · ${u.totp_activo ? '🔐 2FA activo' : (u.rol === 'proveedor' && u.ultimo_login ? '📱 Ingresó con usuario y clave' : '⚠️ Sin 2FA')}${u.bloqueado ? ' · 🔒 Bloqueado' : ''} · último ingreso: ${u.ultimo_login ? new Date(u.ultimo_login).toLocaleString('es-PE') : '—'}</span>${u.rol === 'proveedor' ? `<br><span class="muted">${estadoCelular(u)}</span>` : ''}
        </div>
        <div class="acciones">
          ${selEmp}
@@ -1215,9 +1229,22 @@ async function cargarCfgDespacho(){
     document.getElementById('cfgAsignarMin').value = c.asignar_min;
     document.getElementById('cfgReparto').value = c.reparto;
     document.getElementById('cfgAcepta').checked = c.aceptacion_automatica;
+    document.getElementById('cfgAlarmaOn').checked = c.alarma_activa;
+    document.getElementById('cfgAlarmaVol').value = c.alarma_volumen;
+    document.getElementById('cfgAlarmaVolTxt').textContent = c.alarma_volumen;
+    document.getElementById('cfgAlarmaSirena').checked = c.alarma_sirena;
+    document.getElementById('cfgAlarmaCont').checked = c.alarma_continua;
+    pintarCfgAlarma();
     pintarCfgDespacho();
   } catch (e) {}
 }
+function pintarCfgAlarma(){
+  const on = document.getElementById('cfgAlarmaOn').checked;
+  document.querySelectorAll('#cfgAlarmaOpc input').forEach(x => { x.disabled = !on; });
+  document.getElementById('cfgAlarmaOpc').style.opacity = on ? 1 : .5;
+}
+document.getElementById('cfgAlarmaOn').onchange = pintarCfgAlarma;
+document.getElementById('cfgAlarmaVol').oninput = e => { document.getElementById('cfgAlarmaVolTxt').textContent = e.target.value; };
 document.getElementById('cfgAuto').onchange = pintarCfgDespacho;
 
 async function abrirPrioridades(){
@@ -1328,7 +1355,11 @@ document.getElementById('btnGuardarPrior').onclick = async () => {
         oferta_empresa_seg: Number(document.getElementById('cfgOfertaSeg').value),
         asignar_min: Number(document.getElementById('cfgAsignarMin').value),
         reparto: document.getElementById('cfgReparto').value,
-        aceptacion_automatica: document.getElementById('cfgAcepta').checked }) });
+        aceptacion_automatica: document.getElementById('cfgAcepta').checked,
+        alarma_activa: document.getElementById('cfgAlarmaOn').checked,
+        alarma_volumen: Number(document.getElementById('cfgAlarmaVol').value),
+        alarma_sirena: document.getElementById('cfgAlarmaSirena').checked,
+        alarma_continua: document.getElementById('cfgAlarmaCont').checked }) });
     const d2 = await r2.json();
     msg.textContent = r2.ok ? '✅ Guardado.' : (d2.error || 'No se pudo guardar el despacho');
     if (r2.ok) cargar();

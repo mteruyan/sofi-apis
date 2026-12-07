@@ -74,10 +74,10 @@ RADIO_MAXIMO_METROS = 40000     # radios de búsqueda: 5, 12.5, 20, 27.5, 35 y 4
 ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS = 45   # menor que el intervalo del scheduler (60 s)
 MAD_ALERTA_CELULARES = [c.strip() for c in os.environ.get("MAD_ALERTA_CELULARES", "").split(",") if c.strip()]
 # Cambiar este valor (y APP_VERSION en proveedor.html) cada vez que se publique una versión nueva del panel
-MAD_APP_VERSION = "2026-12-04.1"
+MAD_APP_VERSION = "2026-12-04.2"
 # Ubicación vieja tolerada: un doctor "disponible" recibe ofertas según su ÚLTIMA posición conocida mientras
 # no pase de este tiempo; pasado esto se desconecta solo. Con avisos push el doctor no necesita tener la app abierta.
-MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.4")      # versión vigente de la app Android (APK)
+MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.0")      # versión vigente de la app Android (APK)
 MAD_REABRIR_MIN = int(os.environ.get("MAD_REABRIR_MIN", "60"))   # minutos en que un servicio del call center sin cobertura se reabre si se conecta un doctor
 MAD_AUTODESCONEXION_MIN = int(os.environ.get("MAD_AUTODESCONEXION_MIN", "45"))
 MAD_SENAL_FRESCA_MIN = 5           # hasta aquí la posición se considera "en vivo"; los doctores con señal fresca van primero
@@ -1487,9 +1487,14 @@ MAD_ASIGNAR_MIN = int(os.environ.get("MAD_ASIGNAR_MIN", "5"))                   
 #   asignar_min           minutos que tiene la empresa, tras tomarlo, para asignar doctor antes de pasar a la siguiente
 #   reparto               'proporcional' (más peso = más servicios) o 'estricto' (siempre la de mayor peso primero)
 #   aceptacion_automatica '1' la empresa recibe el servicio ya tomado y solo asigna doctor; '0' debe aceptar
+#   alarma_activa         '1' suena el aviso de servicio nuevo (portal de la empresa y app del doctor); '0' sin sonido
+#   alarma_volumen        1 a 10 (nivel del aviso; 8 por defecto)
+#   alarma_sirena         '1' sonido de sirena; '0' pitidos
+#   alarma_continua       '1' suena hasta que se responde o vence la oferta; '0' suena solo unos segundos
 MAD_CONFIG_DEFECTO = {
     "despacho_automatico": "1", "oferta_empresa_seg": str(MAD_OFERTA_EMPRESA_SEG), "asignar_min": str(MAD_ASIGNAR_MIN),
     "reparto": "proporcional", "aceptacion_automatica": "0",
+    "alarma_activa": "1", "alarma_volumen": "8", "alarma_sirena": "1", "alarma_continua": "1",
 }
 MAD_REPARTO_VENTANA = 20        # el reparto proporcional mira los últimos N servicios del mismo tipo
 _config_cache = {"t": 0.0, "v": None}
@@ -1519,6 +1524,10 @@ def _config_despacho(forzar=False):
         cfg["asignar_min"] = MAD_CONFIG_DEFECTO["asignar_min"]
     if cfg["reparto"] not in ("proporcional", "estricto"):
         cfg["reparto"] = "proporcional"
+    try:
+        cfg["alarma_volumen"] = str(max(1, min(int(cfg["alarma_volumen"]), 10)))
+    except (TypeError, ValueError):
+        cfg["alarma_volumen"] = MAD_CONFIG_DEFECTO["alarma_volumen"]
     _config_cache["t"], _config_cache["v"] = ahora, dict(cfg)
     return cfg
 
@@ -1528,6 +1537,13 @@ def _despacho_cfg_tipado():
     return {"automatico": c["despacho_automatico"] == "1", "oferta_seg": int(c["oferta_empresa_seg"]),
             "asignar_min": int(c["asignar_min"]), "reparto": c["reparto"],
             "aceptacion_automatica": c["aceptacion_automatica"] == "1"}
+
+
+def _alarma_cfg():
+    """Ajustes del aviso sonoro que reciben el portal de la empresa y la app del doctor."""
+    c = _config_despacho()
+    return {"activa": c["alarma_activa"] == "1", "volumen": int(c["alarma_volumen"]),
+            "sirena": c["alarma_sirena"] == "1", "continua": c["alarma_continua"] == "1"}
 
 
 def avisar_empresa_oferta(celular, tipo_servicio, distrito, programada_para=None, asignada=False):
@@ -2803,6 +2819,7 @@ def handle_estado_actual_proveedor(request, proveedor_id):
         "app_version": MAD_APP_VERSION,
         "apk_version": MAD_APK_VERSION,
         "autodesconexion_min": MAD_AUTODESCONEXION_MIN,
+        "alarma": _alarma_cfg(),
         "oferta_pendiente": oferta_pendiente,
         "servicio_activo": servicio_activo,
     }, ensure_ascii=False), 200, HEADERS)
@@ -4471,7 +4488,9 @@ def handle_mad_admin_config_despacho_leer(request):
         "despacho_automatico": c["despacho_automatico"] == "1",
         "oferta_empresa_seg": int(c["oferta_empresa_seg"]), "asignar_min": int(c["asignar_min"]),
         "reparto": c["reparto"], "aceptacion_automatica": c["aceptacion_automatica"] == "1",
-    }, "limites": {"oferta_empresa_seg": [30, 900], "asignar_min": [1, 60]}})
+        "alarma_activa": c["alarma_activa"] == "1", "alarma_volumen": int(c["alarma_volumen"]),
+        "alarma_sirena": c["alarma_sirena"] == "1", "alarma_continua": c["alarma_continua"] == "1",
+    }, "limites": {"oferta_empresa_seg": [30, 900], "asignar_min": [1, 60], "alarma_volumen": [1, 10]}})
 
 
 @con_log_errores
@@ -4502,6 +4521,14 @@ def handle_mad_admin_config_despacho_guardar(request):
             if data["reparto"] not in ("proporcional", "estricto"):
                 return _mad_json({"error": "Reparto inválido"}, 400)
             cambios["reparto"] = data["reparto"]
+        for k in ("alarma_activa", "alarma_sirena", "alarma_continua"):
+            if k in data:
+                cambios[k] = "1" if data[k] else "0"
+        if "alarma_volumen" in data:
+            v = int(data["alarma_volumen"])
+            if not 1 <= v <= 10:
+                return _mad_json({"error": "El volumen del aviso debe estar entre 1 y 10"}, 400)
+            cambios["alarma_volumen"] = str(v)
     except (TypeError, ValueError):
         return _mad_json({"error": "Valores inválidos"}, 400)
     if not cambios:
@@ -4577,7 +4604,7 @@ def handle_mad_empresa_ofertas(request):
                                 "segundos_restantes": max(0, r[6] or 0), "doctores": docs})
     finally:
         cur.close(); conn.close()
-    return _mad_json({"pendientes": pendientes, "por_asignar": por_asignar})
+    return _mad_json({"pendientes": pendientes, "por_asignar": por_asignar, "alarma": _alarma_cfg()})
 
 
 @con_log_errores
@@ -4728,7 +4755,7 @@ def handle_mad_empresa_resumen(request):
         cur.execute("""
             SELECT p.id, p.nombre, p.tipo_servicio, pe.estado,
                    ROUND(EXTRACT(EPOCH FROM (NOW() - pe.actualizado_en)) / 60),
-                   COALESCE(u.activo, FALSE), u.usuario, COALESCE(u.totp_activo, FALSE), p.telefono, p.cmp
+                   COALESCE(u.activo, FALSE), u.usuario, COALESCE(u.totp_activo, FALSE), p.telefono, p.cmp, u.ultimo_login
             FROM proveedores p
             LEFT JOIN proveedores_estado pe ON pe.proveedor_id = p.id
             LEFT JOIN mad_usuarios u ON u.proveedor_id = p.id
@@ -4751,7 +4778,7 @@ def handle_mad_empresa_resumen(request):
         cur.close(); conn.close()
 
     doctores, tot = [], [0, 0, 0, 0, 0]
-    for pid, nombre, tipo, estado, min_senal, usuario_activo, usuario, totp_activo, telefono, cmp_doc in filas:
+    for pid, nombre, tipo, estado, min_senal, usuario_activo, usuario, totp_activo, telefono, cmp_doc, ultimo_login in filas:
         c = conteos.get(pid, (0, 0, 0, 0, 0))
         tot = [a + b for a, b in zip(tot, c)]
         doctores.append({
@@ -4759,7 +4786,7 @@ def handle_mad_empresa_resumen(request):
             "telefono": telefono, "cmp": cmp_doc,
             "estado": estado or "desconectado",
             "minutos_senal": int(min_senal) if min_senal is not None else None,
-            "usuario_activo": usuario_activo, "totp_activo": totp_activo,
+            "usuario_activo": usuario_activo, "totp_activo": totp_activo, "ultimo_login": _iso(ultimo_login),
             "hoy": c[0], "mes": c[1], "rango": c[2], "rango_mad": c[3], "rango_ambulancia": c[4],
         })
     for pid, nombre, tipo, cmp_doc in ex:

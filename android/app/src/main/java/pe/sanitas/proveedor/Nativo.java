@@ -56,6 +56,12 @@ public class Nativo {
         ctx.stopService(new Intent(ctx, LocationService.class));
     }
 
+    /** El doctor respondió la oferta o avanzó el servicio: se corta la alarma de inmediato. */
+    @JavascriptInterface
+    public void silenciar() {
+        LocationService.silenciarAhora();
+    }
+
     @JavascriptInterface
     public String version() {
         return BuildConfig.VERSION_NAME;

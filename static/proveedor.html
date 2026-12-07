@@ -361,8 +361,8 @@
    CONFIG
    ========================================================= */
 const API_BASE = window.location.origin;
-// ── Alarma sonora fuerte (onda cuadrada, volumen máximo, ~5 s). El navegador exige un toque previo del usuario ──
-let ctxAudio = null;
+// ── Aviso sonoro: sirena (o pitidos) con volumen configurable. El navegador exige un toque previo del usuario ──
+let ctxAudio = null, alarmaNodos = null, alarmaTimer = null, alarmaPitidos = null, alarmaCerradaPorTiempo = false, alarmaVol = 0.8;
 function _ctx(){
   try {
     if (!ctxAudio) ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
@@ -370,7 +370,6 @@ function _ctx(){
   } catch (e) { return null; }
 }
 function _avisoSonido(){
-  if (window.MadNativo) return;
   const b = document.getElementById('avisoSonido'); if (!b) return;
   b.style.display = (ctxAudio && ctxAudio.state === 'running') ? 'none' : 'block';
 }
@@ -381,32 +380,61 @@ function activarSonido(){
   try { const o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.0001; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.05); } catch (e) {}
 }
 ['pointerdown', 'touchstart', 'keydown', 'click'].forEach(ev => document.addEventListener(ev, activarSonido, { passive: true }));
-function pitar(){
-  if (window.MadNativo) return;                            // en la app Android suena la alarma nativa
+const _gananciaVol = v => 0.1 + 0.9 * (Math.max(1, Math.min(10, Number(v) || 8)) - 1) / 9;     // nivel 1..10 → 0.1..1.0
+function alarmaSonando(){ return !!(alarmaNodos || alarmaPitidos); }
+function alarmaVolumen(v){ alarmaVol = _gananciaVol(v); if (alarmaNodos) { try { alarmaNodos.master.gain.value = alarmaVol; } catch (e) {} } }
+function alarmaDetener(){
+  if (alarmaTimer) { clearTimeout(alarmaTimer); alarmaTimer = null; }
+  if (alarmaPitidos) { clearInterval(alarmaPitidos); alarmaPitidos = null; }
+  if (alarmaNodos) {
+    const n = alarmaNodos; alarmaNodos = null;
+    try { n.master.gain.setTargetAtTime(0, ctxAudio.currentTime, 0.03); n.o.stop(ctxAudio.currentTime + 0.25); n.lfo.stop(ctxAudio.currentTime + 0.25); } catch (e) {}
+  }
+}
+/** cfg = {volumen 1..10, sirena, continua}. Continua: suena hasta alarmaDetener() (tope de seguridad 10 min). */
+function alarmaIniciar(cfg, segundos){
   const c = _ctx(); if (!c) return;
+  alarmaDetener();
+  alarmaCerradaPorTiempo = false;
+  try { if (c.state !== 'running') c.resume(); } catch (e) {}
+  alarmaVol = _gananciaVol(cfg.volumen);
   try {
-    if (c.state !== 'running') { c.resume(); }
-    const comp = c.createDynamicsCompressor();
-    comp.threshold.value = -24; comp.knee.value = 6; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.1;
-    const master = c.createGain(); master.gain.value = 1.0;
-    comp.connect(master); master.connect(c.destination);
-    const t0 = c.currentTime + 0.05;
-    for (let i = 0; i < 10; i++) {                       // 10 pitidos alternando dos tonos agudos (≈5 s)
-      const o = c.createOscillator(), g = c.createGain();
-      o.type = 'square'; o.frequency.value = (i % 2) ? 1175 : 880;
-      const ini = t0 + i * 0.5;
-      g.gain.setValueAtTime(0.0001, ini);
-      g.gain.linearRampToValueAtTime(1.0, ini + 0.01);
-      g.gain.setValueAtTime(1.0, ini + 0.34);
-      g.gain.linearRampToValueAtTime(0.0001, ini + 0.38);
-      o.connect(g); g.connect(comp);
-      o.start(ini); o.stop(ini + 0.4);
+    if (cfg.sirena) {
+      // Sirena: onda cuadrada que sube y baja entre ~900 y ~2800 Hz (zona donde más sensible es el oído y mejor suenan los parlantes)
+      const master = c.createGain(); master.gain.value = alarmaVol; master.connect(c.destination);
+      const o = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain();
+      o.type = 'square'; o.frequency.value = 1850;
+      lfo.type = 'sine'; lfo.frequency.value = 0.9; lg.gain.value = 950;
+      lfo.connect(lg); lg.connect(o.frequency); o.connect(master);
+      o.start(); lfo.start();
+      alarmaNodos = { o, lfo, master };
+    } else {
+      let i = 0;
+      const pitar1 = () => {
+        const t = c.currentTime + 0.02, o = c.createOscillator(), g = c.createGain();
+        o.type = 'square'; o.frequency.value = (i++ % 2) ? 1175 : 880;
+        g.gain.setValueAtTime(alarmaVol, t); g.gain.setValueAtTime(alarmaVol, t + 0.3); g.gain.linearRampToValueAtTime(0.0001, t + 0.34);
+        o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.36);
+      };
+      pitar1(); alarmaPitidos = setInterval(pitar1, 500);
     }
-  } catch (e) {}
+  } catch (e) { return; }
+  const seg = segundos || (cfg.continua ? 600 : 6);
+  alarmaTimer = setTimeout(() => { alarmaDetener(); alarmaCerradaPorTiempo = true; }, seg * 1000);
   setTimeout(_avisoSonido, 300);
 }
-let ultimaOfertaSonada = null, ultimoAsignadoSonado = null;
-const APP_VERSION = "2026-12-04.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
+let alarmaClave = null;      // oferta o servicio por el que está sonando la alarma
+function controlarAlarma(data) {
+  if (window.MadNativo) return;                       // en la app Android suena la alarma nativa
+  const al = data.alarma || { activa: true, volumen: 8, sirena: true, continua: true };
+  const clave = data.oferta_pendiente ? 'o' + data.oferta_pendiente.oferta_id
+              : (data.servicio_activo && data.servicio_activo.estado === 'asignado' ? 's' + data.servicio_activo.solicitud_id : null);
+  if (!al.activa || !clave) { alarmaDetener(); alarmaClave = null; return; }   // respondió o venció: se corta
+  if (clave !== alarmaClave) { alarmaClave = clave; alarmaIniciar(al); }
+  else if (al.continua && !alarmaSonando() && !alarmaCerradaPorTiempo) alarmaIniciar(al);
+}
+function silenciarNativo() { try { if (window.MadNativo && typeof window.MadNativo.silenciar === 'function') window.MadNativo.silenciar(); } catch (e) {} }
+const APP_VERSION = "2026-12-04.2";          // debe coincidir con MAD_APP_VERSION de main_mad.py
 const POLL_INTERVAL_MS = 8000;
 const UBICACION_INTERVAL_ACTIVO_MS = 10000;   // mientras está disponible: cada 10 s
 
@@ -561,6 +589,7 @@ function marcarConexion(ok) {
    ========================================================= */
 let ultimoMsgCliente = null;
 function renderContenido(data) {
+  controlarAlarma(data);
   const firma = JSON.stringify([data.oferta_pendiente, data.servicio_activo, disponible]);
   if (firma === ultimaFirma) return;      // nada cambió: no se redibuja (evita el parpadeo del mapa)
   ultimaFirma = firma;
@@ -571,7 +600,6 @@ function renderContenido(data) {
 
   if (data.oferta_pendiente) {
     try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (e) {}
-    { const oid = data.oferta_pendiente.oferta_id; if (oid !== ultimaOfertaSonada) { ultimaOfertaSonada = oid; pitar(); } }
     cont.innerHTML = renderOferta(data.oferta_pendiente);
     document.getElementById("btnAceptarOferta").onclick = () => responderOferta(data.oferta_pendiente.oferta_id, true);
     document.getElementById("btnRechazarOferta").onclick = () => responderOferta(data.oferta_pendiente.oferta_id, false);
@@ -582,7 +610,7 @@ function renderContenido(data) {
     { const ms = data.servicio_activo.mensajes_cliente || []; const u = ms.length ? ms[ms.length - 1].id : 0;
       if (ultimoMsgCliente !== null && u > ultimoMsgCliente) { try { if (navigator.vibrate) navigator.vibrate([200, 100, 200]); } catch (e) {} }
       ultimoMsgCliente = Math.max(ultimoMsgCliente || 0, u); }
-    if (data.servicio_activo.estado === 'asignado') { if (data.servicio_activo.solicitud_id !== ultimoAsignadoSonado) { ultimoAsignadoSonado = data.servicio_activo.solicitud_id; pitar(); } try { if (navigator.vibrate) navigator.vibrate([400, 200, 400]); } catch (e) {} }
+    if (data.servicio_activo.estado === 'asignado') { try { if (navigator.vibrate) navigator.vibrate([400, 200, 400]); } catch (e) {} }
     cont.innerHTML = renderServicioActivo(data.servicio_activo);
     inicializarMapaServicio(data.servicio_activo);
     const btnInformar = document.getElementById("btnInformar");
@@ -720,6 +748,7 @@ function dibujarPosicionProveedorEnMapa() {
 async function responderOferta(ofertaId, aceptar) {
   const ruta = aceptar ? "aceptar" : "rechazar";
   const a = document.getElementById("btnAceptarOferta"), r = document.getElementById("btnRechazarOferta");
+  alarmaDetener(); silenciarNativo();
   if (a) a.disabled = true;
   if (r) r.disabled = true;
   try {
@@ -779,6 +808,7 @@ document.getElementById("btnEnviarAviso").onclick = async () => {
 async function avanzarPaso(solicitudId, estadoActual) {
   const paso = PASO_SIGUIENTE[estadoActual];
   if (!paso) return;
+  alarmaDetener(); silenciarNativo();
   const boton = document.getElementById("btnAvanzarPaso");
   if (boton) { boton.disabled = true; boton.textContent = "Actualizando…"; }
 

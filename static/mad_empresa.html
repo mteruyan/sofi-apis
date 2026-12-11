@@ -90,6 +90,11 @@
     <h3 style="margin:0 0 8px">🔔 Solicitudes para tu empresa</h3>
     <div id="listaOfertas"></div>
   </div>
+  <div class="card" id="panelProgramados" style="display:none;border:2px solid #1F6FB2">
+    <h3 style="margin:0 0 4px">📅 Servicios programados para tu empresa</h3>
+    <div class="muted" style="margin-bottom:8px">El monitor los reservó para ti. Elige desde ya el doctor que los atenderá: no queda ocupado hasta la hora del servicio, y se le avisa por la app. Puedes cambiarlo mientras no empiece la búsqueda.</div>
+    <div id="listaProgramados"></div>
+  </div>
   <div class="card filtros">
     <div><label>Desde</label><input type="date" id="fDesde"></div>
     <div><label>Hasta</label><input type="date" id="fHasta"></div>
@@ -580,6 +585,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden){ car
 
 /* ───────── Ofertas: aceptar y asignar doctor ───────── */
 let ofertasPrevias = new Set();
+let programadosPrevios = null;   // null = primera carga (no suena por lo que ya estaba)
 // Ajustes del aviso: los fija Sanitas desde el monitor; el volumen lo puede regular cada empresa en su equipo (se guarda en este navegador)
 let alarmaCfg = { activa: true, volumen: 8, sirena: true, continua: true };
 function volumenLocal(){ try { const v = Number(localStorage.getItem('mad_alarma_vol')); return v >= 1 && v <= 10 ? v : null; } catch (e) { return null; } }
@@ -661,6 +667,42 @@ function alarmaIniciar(cfg, segundos){
   alarmaTimer = setTimeout(() => { alarmaDetener(); alarmaCerradaPorTiempo = true; }, seg * 1000);
   setTimeout(_avisoSonido, 300);
 }
+function pintarProgramados(lista){
+  const ids = new Set(lista.map(x => x.solicitud_id));
+  const nuevo = programadosPrevios !== null && [...ids].some(i => !programadosPrevios.has(i));
+  if (nuevo && alarmaCfg.activa){
+    try { if (navigator.vibrate) navigator.vibrate([200,100,200]); } catch (e) {}
+    try { alarmaIniciar(Object.assign({}, cfgAlarmaEfectiva(), { continua:false })); } catch (e) {}   // aviso corto, sin sirena continua
+  }
+  programadosPrevios = ids;
+  $('panelProgramados').style.display = lista.length ? 'block' : 'none';
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#listaProgramados')) return;   // no pisar el desplegable mientras el usuario elige
+  const nom = t => t === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio';
+  const fh = iso => new Date(iso).toLocaleString('es-PE', { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' });
+  $('listaProgramados').innerHTML = lista.map(x => `
+    <div style="border:1px solid #cfd8e3;border-radius:8px;padding:10px;margin-bottom:8px">
+      <b>${nom(x.tipo)}</b> · 📅 <b>${esc(fh(x.programada_para))}</b> · ${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select data-prog-sel="${x.solicitud_id}" style="padding:7px;border:1px solid #ccc;border-radius:6px;min-width:200px">
+          <option value="">— Elegir doctor —</option>
+          ${x.doctores.map(dc => `<option value="${dc.id}"${dc.id === x.proveedor_reservado_id ? ' selected' : ''}>${esc(dc.nombre)}${dc.en_linea ? ' · en línea' : ''}</option>`).join('')}
+        </select>
+        <button class="btn" data-prog-asignar="${x.solicitud_id}">${x.proveedor_reservado_id ? 'Cambiar doctor' : 'Asignar doctor'}</button>
+        ${x.proveedor_reservado_id ? `<button class="btn sec" data-prog-quitar="${x.solicitud_id}">Quitar</button>` : ''}
+      </div>
+      <div class="muted" style="margin-top:4px">${x.proveedor_reservado ? '✅ Doctor elegido: <b>' + esc(x.proveedor_reservado) + '</b>' : '⚠️ Aún sin doctor. Si llega la hora y no eliges, el servicio te aparecerá como urgente por asignar.'}</div>
+    </div>`).join('');
+  document.querySelectorAll('[data-prog-asignar],[data-prog-quitar]').forEach(btn => btn.onclick = async () => {
+    const sid = btn.dataset.progAsignar || btn.dataset.progQuitar;
+    const pid = btn.dataset.progQuitar ? null : Number(document.querySelector(`[data-prog-sel="${sid}"]`).value || 0);
+    if (btn.dataset.progAsignar && !pid){ alert('Elige un doctor.'); return; }
+    ofertasBloqueadas = true;
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${sid}/asignar-programado`, { proveedor_id: pid });
+    ofertasBloqueadas = false;
+    if (!ok) alert(d.error || 'No se pudo guardar');
+    cargarOfertas();
+  });
+}
 const mmss = n => `${Math.floor(n / 60)}:${p2(n % 60)}`;
 async function cargarOfertas(){
   if (ofertasBloqueadas) return;
@@ -697,6 +739,7 @@ async function cargarOfertas(){
         : '<b style="color:#c0392b">Ninguno de tus doctores está libre ahora.</b>'}</div>
     </div>`).join('');
   $('listaOfertas').innerHTML = a + b;
+  pintarProgramados(d.programados || []);
   document.querySelectorAll('[data-acepta],[data-rechaza]').forEach(btn => btn.onclick = async () => {
     const acepta = btn.dataset.acepta;
     ofertasBloqueadas = true;

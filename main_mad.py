@@ -74,7 +74,7 @@ RADIO_MAXIMO_METROS = 40000     # radios de búsqueda: 5, 12.5, 20, 27.5, 35 y 4
 ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS = 45   # menor que el intervalo del scheduler (60 s)
 MAD_ALERTA_CELULARES = [c.strip() for c in os.environ.get("MAD_ALERTA_CELULARES", "").split(",") if c.strip()]
 # Cambiar este valor (y APP_VERSION en proveedor.html) cada vez que se publique una versión nueva del panel
-MAD_APP_VERSION = "2026-12-04.2"
+MAD_APP_VERSION = "2026-12-10.1"
 # Ubicación vieja tolerada: un doctor "disponible" recibe ofertas según su ÚLTIMA posición conocida mientras
 # no pase de este tiempo; pasado esto se desconecta solo. Con avisos push el doctor no necesita tener la app abierta.
 MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.0")      # versión vigente de la app Android (APK)
@@ -1076,6 +1076,10 @@ def handle_mad_admin_crear_solicitud(request):
                                     extra=extra, notificar_cliente=bool(data.get("enviar_sms", True)))
     except DniConServicioAbierto as e:
         return _mad_json({"error": f"{e.mensaje} (servicio #{e.solicitud_id}, estado: {e.estado})"}, 409)
+    emp_res = data.get("empresa_reservada_id")
+    if programada_para and str(emp_res or "").isdigit():
+        rr = _reservar_programada(resultado["solicitud_id"], int(emp_res), s["id"])
+        resultado["reserva"] = {"ok": rr["ok"], "empresa": rr.get("empresa"), "error": rr.get("error")}
     return _mad_json(resultado, 201)
 
 
@@ -1649,7 +1653,8 @@ def asignar_doctor_empresa(solicitud_id, proveedor_id, empresa_id, usuario_id):
                        VALUES (%s, %s, 'aceptada', NOW())""", (solicitud_id, proveedor_id))
         cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
                        VALUES (%s, 'buscando_proveedor', 'asignado', 'empresa')""", (solicitud_id,))
-        _mad_audit(cur, usuario_id, "empresa_asigna", f"solicitud:{solicitud_id}", {"proveedor_id": proveedor_id})
+        if usuario_id:
+            _mad_audit(cur, usuario_id, "empresa_asigna", f"solicitud:{solicitud_id}", {"proveedor_id": proveedor_id})
         conn.commit()
     finally:
         cur.close(); conn.close()
@@ -2593,6 +2598,11 @@ def handle_reprogramar_solicitud_cliente(request, tracking_token):
         cur.close(); conn.close()
 
     # Avisos fuera de la transacción
+    if material:
+        try:
+            _avisar_cambio_reserva(sid)
+        except Exception as e:
+            logging.warning(f"[MAD] aviso de reprogramación {sid}: {e}")
     for tel in notificar_doctores:
         numero = _normalizar_celular_pe(tel)
         if numero:
@@ -2810,6 +2820,17 @@ def handle_estado_actual_proveedor(request, proveedor_id):
                 "mensajes_cliente": _listar_mensajes_cliente(cur, sol_id) if estado in ESTADOS_NOVEDAD else [],
                 "conversacion": _conversacion(cur, sol_id, 60),
             }
+
+        # Servicios programados que la empresa le reservó (informativo: no lo bloquean hasta que empiece la búsqueda)
+        cur.execute("""
+            SELECT s.id, s.tipo_servicio, s.programada_para, s.origen_distrito
+            FROM solicitudes s
+            WHERE s.estado = 'programada' AND s.proveedor_reservado_id = %s
+            ORDER BY s.programada_para LIMIT 10
+        """, (proveedor_id,))
+        programados = [{"solicitud_id": r[0], "tipo_servicio": r[1],
+                        "programada_para": r[2].isoformat() if r[2] else None, "distrito": r[3]}
+                       for r in cur.fetchall()]
     finally:
         cur.close(); conn.close()
 
@@ -2820,6 +2841,7 @@ def handle_estado_actual_proveedor(request, proveedor_id):
         "apk_version": MAD_APK_VERSION,
         "autodesconexion_min": MAD_AUTODESCONEXION_MIN,
         "alarma": _alarma_cfg(),
+        "programados": programados,
         "oferta_pendiente": oferta_pendiente,
         "servicio_activo": servicio_activo,
     }, ensure_ascii=False), 200, HEADERS)
@@ -3123,6 +3145,11 @@ def _activar_programadas():
     finally:
         cur.close(); conn.close()
 
+    for sid in ids:
+        try:
+            _aplicar_reserva_programada(sid)
+        except Exception as e:
+            logging.warning(f"[MAD] reserva del programado {sid}: {e}")
     return [{"solicitud_id": sid, "resultado": buscar_y_ofrecer_proveedor(sid)} for sid in ids]
 
 
@@ -3519,6 +3546,37 @@ def handle_mad_admin_reset(request, usuario_id):
         cur.close(); conn.close()
 
     return _mad_json({"ok": True, "usuario": r[0], "password_temporal": temporal})
+
+
+@con_log_errores
+def handle_mad_admin_crear_coordinador(request):
+    """Crea otro usuario monitor (rol coordinador) con clave temporal; en su primer ingreso cambia la clave y enlaza Authenticator."""
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    usuario = (data.get("usuario") or "").strip().lower()
+    nombre = (data.get("nombre") or "").strip()[:120]
+    if not nombre or not re.fullmatch(r"[a-z0-9._-]{4,30}", usuario):
+        return _mad_json({"error": "Nombre y usuario son obligatorios (usuario: 4 a 30 caracteres, solo letras, números, punto, guion o guion bajo)"}, 400)
+
+    temporal = _mad_password_temporal()
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("SELECT 1 FROM mad_usuarios WHERE usuario = %s", (usuario,))
+        if cur.fetchone():
+            return _mad_json({"error": "Ese usuario ya existe"}, 409)
+        cur.execute("""
+            INSERT INTO mad_usuarios (usuario, nombre, rol, password_hash)
+            VALUES (%s, %s, 'coordinador', %s)
+            RETURNING id
+        """, (usuario, nombre, hash_password(temporal)))
+        nuevo_id = cur.fetchone()[0]
+        _mad_audit(cur, s["id"], "coordinador_crear", f"usuario:{nuevo_id}", {"usuario": usuario})
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"ok": True, "usuario": usuario, "password_temporal": temporal}, 201)
 
 
 def _desvincular_celular(cur, usuario_id):
@@ -4092,6 +4150,379 @@ def handle_mad_admin_ofrecer_a_proveedor(request, solicitud_id):
     return _mad_json({"ok": True, "distancia_km": round(dist_m / 1000, 1) if dist_m is not None else None})
 
 
+# ═════════════════════════════════════════════════════════════
+# SERVICIOS PROGRAMADOS: reserva a una empresa, doctor reservado y edición
+#   solicitudes.empresa_reservada_id    empresa a la que el monitor reservó el servicio (ve el servicio en su portal)
+#   solicitudes.proveedor_reservado_id  doctor que la empresa eligió con anticipación (no queda ocupado hasta la hora)
+# Al empezar la búsqueda (MAD_PROG_ACTIVAR_MIN antes de la hora) la empresa recibe el servicio ya tomado y, si tiene
+# doctor reservado y está libre, se le asigna solo. Si no, la empresa asigna doctor en el plazo normal.
+# ═════════════════════════════════════════════════════════════
+def _fmt_cuando(dt):
+    return dt.astimezone(LIMA_TZ).strftime("%d/%m %H:%M")
+
+
+def _wsp_sms(telefono, mensaje, etiqueta):
+    numero = _normalizar_celular_pe(telefono) if telefono else None
+    if numero:
+        enviar_danaconnect(numero, mensaje)
+        sms_aviso(numero, etiqueta)
+
+
+def _avisar_reserva_empresa(celular, tipo_servicio, distrito, programada_para, cambio=False):
+    nombre_serv = "Medico a domicilio" if tipo_servicio == "MAD" else "Ambulancia"
+    zona = f" en {distrito.title()}" if distrito else ""
+    cuando = _fmt_cuando(programada_para)
+    if cambio:
+        msg = f"Sanitas: Cambio en un servicio programado de tu empresa ({nombre_serv}): ahora {cuando}{zona}. Revisalo en tu portal: {_base_url()}/mad/empresa"
+    else:
+        msg = f"Sanitas: Se reservo para tu empresa un servicio de {nombre_serv} PROGRAMADO {cuando}{zona}. Ingresa a tu portal para asignar un doctor: {_base_url()}/mad/empresa"
+    _wsp_sms(celular, msg, "programado empresa")
+
+
+def _avisar_doctor_programado(proveedor_id, tipo_servicio, distrito, programada_para, cambio=False, quitado=False):
+    """Avisa al doctor que se le reservó (o cambió / se le quitó) un servicio programado."""
+    try:
+        conn = get_connection(); cur = conn.cursor()
+        try:
+            cur.execute("SELECT telefono FROM proveedores WHERE id = %s", (proveedor_id,))
+            r = cur.fetchone()
+        finally:
+            cur.close(); conn.close()
+        tel = r[0] if r else None
+        nombre_serv = "Medico a domicilio" if tipo_servicio == "MAD" else "Ambulancia"
+        zona = f" en {distrito.title()}" if distrito else ""
+        cuando = _fmt_cuando(programada_para)
+        if quitado:
+            titulo, texto = "Servicio programado cancelado para ti", f"Ya no tienes el servicio programado del {cuando}{zona}."
+        elif cambio:
+            titulo, texto = "Cambio en tu servicio programado", f"Ahora es {cuando}{zona}. Abre la app para verlo."
+        else:
+            titulo, texto = "Tienes un servicio programado", f"{cuando}{zona}. Abre la app para verlo."
+        enviar_push_proveedor(proveedor_id, titulo, texto, tag="programado")
+        _wsp_sms(tel, f"Sanitas: {titulo}: {nombre_serv} {texto} {_base_url()}/proveedor", "programado doctor")
+    except Exception as e:
+        logging.warning(f"[MAD] no se pudo avisar al doctor {proveedor_id} del programado: {e}")
+
+
+def _avisar_cambio_reserva(sid):
+    """Si el servicio programado está reservado a una empresa (y quizá a un doctor), les avisa del cambio de hora o lugar."""
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT s.tipo_servicio, s.origen_distrito, s.programada_para, e.celular_alertas, s.proveedor_reservado_id
+            FROM solicitudes s JOIN mad_empresas e ON e.id = s.empresa_reservada_id
+            WHERE s.id = %s AND s.estado = 'programada'
+        """, (sid,))
+        r = cur.fetchone()
+    finally:
+        cur.close(); conn.close()
+    if not r:
+        return
+    tipo, distrito, prog, celular, pid = r
+    _avisar_reserva_empresa(celular, tipo, distrito, prog, cambio=True)
+    if pid:
+        _avisar_doctor_programado(pid, tipo, distrito, prog, cambio=True)
+
+
+def _reservar_programada(sid, empresa_id, usuario_id):
+    """Reserva (o libera con empresa_id=None) un servicio programado para una empresa.
+    Devuelve {"ok": True, ...} o {"ok": False, "error": str, "codigo": int}."""
+    conn = get_connection(); cur = conn.cursor()
+    doctor_anterior = None
+    try:
+        cur.execute("""SELECT estado, tipo_servicio, origen_distrito, programada_para, empresa_reservada_id, proveedor_reservado_id
+                       FROM solicitudes WHERE id = %s FOR UPDATE""", (sid,))
+        r = cur.fetchone()
+        if not r:
+            return {"ok": False, "error": "Solicitud no encontrada", "codigo": 404}
+        estado, tipo, distrito, prog, emp_actual, doc_actual = r
+        if estado != "programada":
+            return {"ok": False, "error": "Solo se puede reservar un servicio programado que aún no empezó su búsqueda", "codigo": 409}
+        if empresa_id == emp_actual:
+            return {"ok": True, "sin_cambios": True}
+        nombre_emp, celular = None, None
+        if empresa_id is not None:
+            cur.execute("SELECT nombre, celular_alertas, activo FROM mad_empresas WHERE id = %s", (empresa_id,))
+            e = cur.fetchone()
+            if not e or not e[2]:
+                return {"ok": False, "error": "Empresa no encontrada o inactiva", "codigo": 404}
+            nombre_emp, celular = e[0], e[1]
+        doctor_anterior = doc_actual
+        cur.execute("""UPDATE solicitudes SET empresa_reservada_id = %s, proveedor_reservado_id = NULL, reservada_en = %s
+                       WHERE id = %s""", (empresa_id, datetime.now(LIMA_TZ) if empresa_id else None, sid))
+        _mad_audit(cur, usuario_id, "programado_reservar", f"solicitud:{sid}",
+                   {"empresa_id": empresa_id, "empresa_anterior": emp_actual})
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+    if doctor_anterior:
+        _avisar_doctor_programado(doctor_anterior, tipo, distrito, prog, quitado=True)
+    if empresa_id is not None:
+        _avisar_reserva_empresa(celular, tipo, distrito, prog)
+    return {"ok": True, "empresa": nombre_emp}
+
+
+def _aplicar_reserva_programada(sid):
+    """Se llama cuando el servicio pasa a 'buscando_proveedor'. Si estaba reservado a una empresa, ésta lo recibe ya
+    tomado (sin esperar aceptación) y, si tiene doctor reservado y está libre, se le asigna. None si no hay reserva."""
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""SELECT empresa_reservada_id, proveedor_reservado_id, estado, tipo_servicio, origen_distrito, programada_para
+                       FROM solicitudes WHERE id = %s FOR UPDATE""", (sid,))
+        r = cur.fetchone()
+        if not r or not r[0] or r[2] != "buscando_proveedor":
+            conn.rollback()
+            return None
+        eid, pid, _estado, tipo, distrito, prog = r
+        cur.execute("SELECT celular_alertas, activo FROM mad_empresas WHERE id = %s", (eid,))
+        e = cur.fetchone()
+        if not e or not e[1]:
+            conn.rollback()
+            return None                      # empresa inactiva: sigue la búsqueda normal por prioridad
+        cur.execute("UPDATE solicitudes SET empresa_id = %s, empresa_aceptada_en = NOW() WHERE id = %s", (eid, sid))
+        cur.execute("""INSERT INTO solicitudes_ofertas_empresa (solicitud_id, empresa_id, estado, respondido_en)
+                       VALUES (%s, %s, 'aceptada', NOW())""", (sid, eid))
+        cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+                       VALUES (%s, 'buscando_proveedor', 'buscando_proveedor', 'empresa_reservada')""", (sid,))
+        conn.commit()
+        celular = e[0]
+    finally:
+        cur.close(); conn.close()
+
+    if pid:
+        res = asignar_doctor_empresa(sid, pid, eid, None)
+        if res.get("status") == "ok":
+            return {"status": "asignado", "empresa_id": eid, "proveedor_id": pid}
+    avisar_empresa_oferta(celular, tipo, distrito, prog, asignada=True)   # le toca asignar doctor ahora
+    return {"status": "esperando_asignacion", "empresa_id": eid}
+
+
+@con_log_errores
+def handle_mad_admin_reservar_programada(request, solicitud_id):
+    """Coordinador: reserva un servicio programado para una empresa (body {"empresa_id": int} o null para quitar)."""
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    if not str(solicitud_id).isdigit():
+        return _mad_json({"error": "Solicitud inválida"}, 400)
+    raw = (request.get_json(force=True, silent=True) or {}).get("empresa_id")
+    if raw in (None, ""):
+        empresa_id = None
+    elif str(raw).isdigit():
+        empresa_id = int(raw)
+    else:
+        return _mad_json({"error": "Empresa inválida"}, 400)
+    r = _reservar_programada(int(solicitud_id), empresa_id, s["id"])
+    if not r["ok"]:
+        return _mad_json({"error": r["error"]}, r["codigo"])
+    return _mad_json(r)
+
+
+@con_log_errores
+def handle_mad_admin_editar_programada(request, solicitud_id):
+    """Coordinador: edita un servicio mientras siga 'programada'. Recibe todos los campos editables
+    (como el alta) y opcionalmente empresa_reservada_id. Si cambia la hora, avisa al cliente, a la empresa y al doctor."""
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    if not str(solicitud_id).isdigit():
+        return _mad_json({"error": "Solicitud inválida"}, 400)
+    sid = int(solicitud_id)
+    data = request.get_json(force=True, silent=True) or {}
+
+    def _txt(clave, maximo):
+        return re.sub(r"[ \t]+", " ", str(data.get(clave) or "")).strip()[:maximo]
+
+    nombre = _txt("paciente_nombre", 120)
+    if len(nombre) < 3:
+        return _err("Escribe el nombre del paciente")
+    dni = re.sub(r"\D", "", str(data.get("paciente_dni") or ""))
+    if not re.fullmatch(r"\d{8}", dni):
+        return _err("El DNI debe tener 8 dígitos")
+    try:
+        edad = int(data.get("paciente_edad"))
+    except (TypeError, ValueError):
+        return _err("Escribe la edad del paciente")
+    if not (0 <= edad <= 120):
+        return _err("La edad no es válida")
+    cel = re.sub(r"\D", "", str(data.get("paciente_celular") or ""))
+    if len(cel) == 9 and cel.startswith("9"):
+        cel = "51" + cel
+    if not re.fullmatch(r"51\d{9}", cel):
+        return _err("El celular del paciente no es válido (9 dígitos, empieza con 9)")
+    direccion = _txt("direccion", 200)
+    distrito = _txt("distrito", 80).upper()
+    referencia = _txt("referencia", 200) or None
+    sintomas = _txt("sintomas", 500)
+    antecedentes = _txt("antecedentes", 500) or None
+    alergias = _txt("alergias", 300) or None
+    if len(sintomas) < 3:
+        return _err("Describe los síntomas del paciente")
+    if not antecedentes:
+        return _err("Indica los antecedentes médicos (escribe «Ninguno» si no tiene)")
+    if not alergias:
+        return _err("Indica las alergias a medicamentos (escribe «Niega» si no tiene)")
+    try:
+        lat = float(data.get("lat")); lng = float(data.get("lng"))
+    except (TypeError, ValueError):
+        return _err("Marca la ubicación del paciente en el mapa")
+    error = _validar_lugar(lat, lng, direccion, distrito)
+    if error:
+        return _err(error)
+    try:
+        copago = round(float(str(data.get("copago_monto")).replace(",", ".")), 2)
+    except (TypeError, ValueError):
+        return _err("Escribe el monto del copago (0 si no corresponde)")
+    if not (0 <= copago <= 9999):
+        return _err("El monto del copago no es válido")
+    forma_pago = _txt("forma_pago", 20)
+    if forma_pago not in ("efectivo", "tarjeta", "yape_plin"):
+        return _err("Elige la forma de pago (efectivo, tarjeta o Yape/Plin)")
+    try:
+        nueva_prog = _parse_programada(data.get("programada_para"))
+    except (ValueError, TypeError):
+        return _err("Fecha y hora inválidas")
+
+    empresa_cambio, empresa_nueva = "empresa_reservada_id" in data, None
+    if empresa_cambio:
+        raw = data.get("empresa_reservada_id")
+        if raw in (None, ""):
+            empresa_nueva = None
+        elif str(raw).isdigit():
+            empresa_nueva = int(raw)
+        else:
+            return _err("Empresa inválida")
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT estado, cliente_telefono, programada_para, origen_direccion_texto, origen_distrito, tracking_token,
+                   ST_Y(origen::geometry), ST_X(origen::geometry), paciente_dni, empresa_reservada_id
+            FROM solicitudes WHERE id = %s FOR UPDATE
+        """, (sid,))
+        r = cur.fetchone()
+        if not r:
+            return _err("Solicitud no encontrada", 404)
+        estado, tel_ant, prog_ant, dir_ant, dist_ant, token, lat_ant, lng_ant, dni_ant, emp_ant = r
+        if estado != "programada":
+            return _err("Solo se puede editar un servicio programado que aún no empezó su búsqueda de doctor", 409)
+
+        cambia_hora = prog_ant is None or abs((nueva_prog - prog_ant).total_seconds()) >= 60
+        if cambia_hora:
+            error = _validar_hora_programada(cur, nueva_prog)
+            if error:
+                return _err(error)
+        else:
+            nueva_prog = prog_ant
+        if dni != (dni_ant or ""):
+            cur.execute("""SELECT id, estado FROM solicitudes
+                           WHERE paciente_dni = %s AND estado IN %s AND id <> %s LIMIT 1""", (dni, ESTADOS_ABIERTOS, sid))
+            ya = cur.fetchone()
+            if ya:
+                return _err(f"{MSG_DNI_ABIERTO} (servicio #{ya[0]}, estado: {ya[1]})", 409)
+
+        cambia_lugar = (direccion != (dir_ant or "") or distrito != (dist_ant or "").upper()
+                        or abs(lat - (lat_ant or 0)) > 0.0001 or abs(lng - (lng_ant or 0)) > 0.0001)
+        cur.execute("""
+            UPDATE solicitudes
+            SET cliente_nombre = %s, cliente_telefono = %s, paciente_dni = %s, paciente_edad = %s,
+                origen = ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
+                origen_direccion_texto = %s, origen_distrito = %s, origen_referencia = %s,
+                sintomas = %s, antecedentes = %s, alergias = %s, copago_monto = %s, forma_pago = %s,
+                programada_para = %s,
+                alerta_cobertura_nivel = CASE WHEN %s THEN 0 ELSE alerta_cobertura_nivel END
+            WHERE id = %s
+        """, (nombre, cel, dni, edad, lng, lat, direccion, distrito, referencia, sintomas, antecedentes, alergias,
+              copago, forma_pago, nueva_prog, cambia_hora, sid))
+        _mad_audit(cur, s["id"], "programado_editar", f"solicitud:{sid}",
+                   {"hora_anterior": prog_ant.isoformat() if prog_ant else None, "hora_nueva": nueva_prog.isoformat(),
+                    "cambia_hora": cambia_hora, "cambia_lugar": cambia_lugar})
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+    resultado = {"ok": True, "cambia_hora": cambia_hora}
+    if empresa_cambio and empresa_nueva != emp_ant:
+        rr = _reservar_programada(sid, empresa_nueva, s["id"])
+        if not rr["ok"]:
+            resultado["aviso"] = f"Servicio actualizado, pero no se pudo cambiar la empresa: {rr['error']}"
+        elif cambia_hora or cambia_lugar:
+            pass                              # la nueva empresa ya recibió el aviso con la hora vigente
+    elif cambia_hora or cambia_lugar:
+        try:
+            _avisar_cambio_reserva(sid)
+        except Exception as e:
+            logging.warning(f"[MAD] aviso de cambio del programado {sid}: {e}")
+
+    if cambia_hora and data.get("enviar_sms", True):
+        numero = _normalizar_celular_pe(cel)
+        if numero:
+            link = f"{_base_url()}/track/{token}"
+            enviar_danaconnect(numero, f"Sanitas: Tu servicio fue reprogramado para el {_fmt_cuando(nueva_prog)} en {distrito.title()}. Sigue o cancela aqui: {link}")
+            sms_aviso(numero, "mad reprogramado cliente")
+    return _mad_json(resultado)
+
+
+@con_log_errores
+def handle_mad_empresa_programado_asignar(request, solicitud_id):
+    """Empresa: elige (o quita con proveedor_id null) el doctor de un servicio programado que el monitor le reservó.
+    El doctor no queda ocupado: solo lo ve como 'programado' hasta que empieza la búsqueda."""
+    s, err = _mad_empresa_ctx(request)
+    if err:
+        return err
+    if not str(solicitud_id).isdigit():
+        return _err("Solicitud inválida")
+    sid = int(solicitud_id)
+    raw = (request.get_json(force=True, silent=True) or {}).get("proveedor_id")
+    if raw in (None, ""):
+        pid = None
+    elif str(raw).isdigit():
+        pid = int(raw)
+    else:
+        return _err("Elige un doctor")
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""SELECT estado, empresa_reservada_id, tipo_servicio, origen_distrito, programada_para, proveedor_reservado_id
+                       FROM solicitudes WHERE id = %s FOR UPDATE""", (sid,))
+        r = cur.fetchone()
+        if not r or r[1] != s["empresa_id"]:
+            return _err("Servicio no encontrado", 404)
+        estado, _emp, tipo, distrito, prog, doc_actual = r
+        if estado != "programada":
+            return _err("Este servicio ya empezó su búsqueda: asígnalo desde «Por asignar».", 409)
+        if pid == doc_actual:
+            return _mad_json({"ok": True, "sin_cambios": True})
+        if pid is not None:
+            cur.execute("""SELECT p.tipo_servicio FROM proveedores p
+                           JOIN mad_usuarios u ON u.proveedor_id = p.id AND u.activo
+                           WHERE p.id = %s AND p.empresa_id = %s""", (pid, s["empresa_id"]))
+            d = cur.fetchone()
+            if not d:
+                return _err("Ese doctor no pertenece a tu empresa o su cuenta está inactiva", 409)
+            if d[0] not in (tipo, "AMBOS"):
+                return _err("Ese doctor no atiende este tipo de servicio", 409)
+            cur.execute("""SELECT id, programada_para FROM solicitudes
+                           WHERE estado = 'programada' AND proveedor_reservado_id = %s AND id <> %s
+                             AND ABS(EXTRACT(EPOCH FROM (programada_para - %s))) < 5400 LIMIT 1""", (pid, sid, prog))
+            choque = cur.fetchone()
+            if choque:
+                return _err(f"Ese doctor ya tiene el servicio #{choque[0]} programado el {_fmt_cuando(choque[1])}", 409)
+        cur.execute("UPDATE solicitudes SET proveedor_reservado_id = %s WHERE id = %s", (pid, sid))
+        _mad_audit(cur, s["id"], "programado_asignar_doctor", f"solicitud:{sid}",
+                   {"proveedor_id": pid, "anterior": doc_actual})
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+    if doc_actual:
+        _avisar_doctor_programado(doc_actual, tipo, distrito, prog, quitado=True)
+    if pid:
+        _avisar_doctor_programado(pid, tipo, distrito, prog)
+    return _mad_json({"ok": True})
+
+
 @con_log_errores
 def handle_mad_admin_enviar_tracking(request, solicitud_id):
     """Coordinador: envía (o reenvía) por SMS el enlace de seguimiento al cliente."""
@@ -4166,6 +4597,10 @@ def handle_mad_admin_activar_programada(request, solicitud_id):
     finally:
         cur.close(); conn.close()
 
+    try:
+        _aplicar_reserva_programada(sid)
+    except Exception as e:
+        logging.warning(f"[MAD] reserva del programado {sid}: {e}")
     return _mad_json({"ok": True, "busqueda": buscar_y_ofrecer_proveedor(sid)})
 
 
@@ -4210,10 +4645,13 @@ def handle_mad_monitor_datos(request):
                       AND pe3.ubicacion IS NOT NULL
                       AND pe3.actualizado_en > NOW() - INTERVAL '{MAD_COBERTURA_SENAL_MIN} minutes'
                       AND ST_DWithin(pe3.ubicacion, s.origen, {RADIO_MAXIMO_METROS})) AS conectados_cerca,
-                   COALESCE(s.busqueda_desde, s.creado_en) AS busqueda_desde
+                   COALESCE(s.busqueda_desde, s.creado_en) AS busqueda_desde,
+                   s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre
             FROM solicitudes s
             LEFT JOIN proveedores p ON p.id = s.proveedor_id
             LEFT JOIN mad_empresas em ON em.id = p.empresa_id
+            LEFT JOIN mad_empresas er ON er.id = s.empresa_reservada_id
+            LEFT JOIN proveedores pres ON pres.id = s.proveedor_reservado_id
             WHERE s.estado IN ('programada','buscando_proveedor','asignado','en_camino','llego','en_atencion')
                OR (s.estado = 'sin_cobertura' AND s.creado_en > NOW() - INTERVAL '24 hours')
             ORDER BY s.id DESC
@@ -4247,6 +4685,8 @@ def handle_mad_monitor_datos(request):
                 "canal": r[25], "paciente_dni": r[26], "paciente_edad": r[27],
                 "sintomas": r[28], "antecedentes": r[29], "alergias": r[30],
                 "copago_monto": float(r[31]) if r[31] is not None else None, "forma_pago": r[32],
+                "empresa_reservada_id": r[35], "empresa_reservada": r[36],
+                "proveedor_reservado_id": r[37], "proveedor_reservado": r[38],
             })
 
         cur.execute("""
@@ -4602,9 +5042,37 @@ def handle_mad_empresa_ofertas(request):
             por_asignar.append({"solicitud_id": r[0], "tipo": r[1], "direccion": r[2], "distrito": r[3],
                                 "referencia": r[4], "programada_para": r[5].isoformat() if r[5] else None,
                                 "segundos_restantes": max(0, r[6] or 0), "doctores": docs})
+
+        # Programados que el monitor reservó para esta empresa (aún no empieza la búsqueda): puede elegir doctor desde ya
+        cur.execute("""
+            SELECT s.id, s.tipo_servicio, s.programada_para, s.origen_direccion_texto, s.origen_distrito, s.origen_referencia,
+                   s.proveedor_reservado_id, pr.nombre
+            FROM solicitudes s LEFT JOIN proveedores pr ON pr.id = s.proveedor_reservado_id
+            WHERE s.estado = 'programada' AND s.empresa_reservada_id = %s
+            ORDER BY s.programada_para
+        """, (eid,))
+        filas_prog = cur.fetchall()
+        programados = []
+        if filas_prog:
+            cur.execute("""
+                SELECT p.id, p.nombre, p.tipo_servicio, pe.estado
+                FROM proveedores p
+                JOIN mad_usuarios u ON u.proveedor_id = p.id AND u.activo
+                LEFT JOIN proveedores_estado pe ON pe.proveedor_id = p.id
+                WHERE p.empresa_id = %s ORDER BY p.nombre
+            """, (eid,))
+            docs_emp = cur.fetchall()
+            for r in filas_prog:
+                programados.append({
+                    "solicitud_id": r[0], "tipo": r[1], "programada_para": r[2].isoformat() if r[2] else None,
+                    "direccion": r[3], "distrito": r[4], "referencia": r[5],
+                    "proveedor_reservado_id": r[6], "proveedor_reservado": r[7],
+                    "doctores": [{"id": d[0], "nombre": d[1], "en_linea": d[3] == "disponible"}
+                                 for d in docs_emp if d[2] in (r[1], "AMBOS")],
+                })
     finally:
         cur.close(); conn.close()
-    return _mad_json({"pendientes": pendientes, "por_asignar": por_asignar, "alarma": _alarma_cfg()})
+    return _mad_json({"pendientes": pendientes, "por_asignar": por_asignar, "programados": programados, "alarma": _alarma_cfg()})
 
 
 @con_log_errores
@@ -5523,6 +5991,8 @@ def mad_router(request, path):
         return handle_mad_admin_empresas_listar(request)
     if path == "/mad/admin/empresas" and m == "POST":
         return handle_mad_admin_crear_empresa(request)
+    if path == "/mad/admin/coordinadores" and m == "POST":
+        return handle_mad_admin_crear_coordinador(request)
     if m == "POST":
         x = _entre(path, "/mad/admin/usuarios/", "/reset")
         if x: return handle_mad_admin_reset(request, x)
@@ -5542,6 +6012,10 @@ def mad_router(request, path):
         if x: return handle_mad_admin_ofrecer_a_proveedor(request, x)
         x = _entre(path, "/mad/admin/solicitudes/", "/enviar-tracking")
         if x: return handle_mad_admin_enviar_tracking(request, x)
+        x = _entre(path, "/mad/admin/solicitudes/", "/reservar")
+        if x: return handle_mad_admin_reservar_programada(request, x)
+        x = _entre(path, "/mad/admin/solicitudes/", "/editar")
+        if x: return handle_mad_admin_editar_programada(request, x)
         x = _entre(path, "/mad/admin/solicitudes/", "/activar")
         if x: return handle_mad_admin_activar_programada(request, x)
     if m == "GET":
@@ -5572,6 +6046,8 @@ def mad_router(request, path):
         if x and x.isdigit(): return handle_mad_empresa_oferta_accion(request, int(x), "aceptar")
         x = _entre(path, "/mad/empresa/ofertas/", "/rechazar")
         if x and x.isdigit(): return handle_mad_empresa_oferta_accion(request, int(x), "rechazar")
+        x = _entre(path, "/mad/empresa/solicitudes/", "/asignar-programado")
+        if x: return handle_mad_empresa_programado_asignar(request, x)
         x = _entre(path, "/mad/empresa/solicitudes/", "/asignar")
         if x and x.isdigit(): return handle_mad_empresa_asignar(request, int(x))
         x = _entre(path, "/mad/empresa/solicitudes/", "/conversacion")

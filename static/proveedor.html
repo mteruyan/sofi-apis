@@ -309,6 +309,7 @@
         <button id="toggleDisponible" class="btn-disp poner-on" type="button">PONERME DISPONIBLE</button>
       </div>
 
+      <div id="cajaProgramados" style="display:none;background:#eef5fb;border:1px solid #b9d3ea;border-radius:10px;padding:10px 12px;margin-bottom:10px;font-size:13.5px"></div>
       <div id="contenedorDinamico"></div>
 
       <div class="ayuda" style="margin-top:16px">
@@ -434,7 +435,7 @@ function controlarAlarma(data) {
   else if (al.continua && !alarmaSonando() && !alarmaCerradaPorTiempo) alarmaIniciar(al);
 }
 function silenciarNativo() { try { if (window.MadNativo && typeof window.MadNativo.silenciar === 'function') window.MadNativo.silenciar(); } catch (e) {} }
-const APP_VERSION = "2026-12-04.2";          // debe coincidir con MAD_APP_VERSION de main_mad.py
+const APP_VERSION = "2026-12-10.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
 const POLL_INTERVAL_MS = 8000;
 const UBICACION_INTERVAL_ACTIVO_MS = 10000;   // mientras está disponible: cada 10 s
 
@@ -588,8 +589,18 @@ function marcarConexion(ok) {
    RENDER PRINCIPAL
    ========================================================= */
 let ultimoMsgCliente = null;
+function pintarProgramados(data) {
+  const caja = document.getElementById("cajaProgramados");
+  const lista = data.programados || [];
+  if (!lista.length) { caja.style.display = "none"; caja.innerHTML = ""; return; }
+  caja.innerHTML = `<b>📅 Servicios programados para ti</b>` + lista.map(x =>
+    `<div style="margin-top:4px">• ${esc(fmtProgramada(x.programada_para))} · ${x.tipo_servicio === "AMBULANCIA" ? "Ambulancia" : "Médico a domicilio"}${x.distrito ? " · " + esc(x.distrito) : ""}</div>`
+  ).join("") + `<div style="margin-top:6px;color:#4a6176;font-size:12.5px">Sigues disponible para otros servicios. Te avisaremos cuando se acerque la hora.</div>`;
+  caja.style.display = "block";
+}
 function renderContenido(data) {
   controlarAlarma(data);
+  try { pintarProgramados(data); } catch (e) {}
   const firma = JSON.stringify([data.oferta_pendiente, data.servicio_activo, disponible]);
   if (firma === ultimaFirma) return;      // nada cambió: no se redibuja (evita el parpadeo del mapa)
   ultimaFirma = firma;

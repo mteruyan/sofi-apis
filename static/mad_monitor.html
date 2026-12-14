@@ -104,6 +104,7 @@
     <button class="btn-hdr" id="btnSonido" title="Suena cuando una búsqueda tarda demasiado o queda sin cobertura">🔕 Sonido apagado</button>
     <button id="btnNuevoServicio" style="background:var(--teal);color:#fff;border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">➕ Nuevo servicio</button>
     <button id="btnIndicadores" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">📊 Indicadores</button>
+    <button id="btnEncuestas" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer" title="Resultados de las encuestas de satisfacción de los clientes">⭐ Encuestas</button>
     <button id="btnPrioridades" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">⚙️ Despacho y prioridades</button>
     <span id="badgeDespacho" style="display:none;background:#E8A33D;color:#fff;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700" title="El sistema no ofrece solicitudes a las empresas: asígnalas tú">✋ DESPACHO MANUAL</span>
     <button id="btnAdmin" style="background:#fff;color:var(--navy);border:none;border-radius:6px;padding:6px 10px;font-weight:600;cursor:pointer">👥 Proveedores</button>
@@ -247,6 +248,7 @@
       <input id="sNombre" placeholder="Nombre completo del paciente" maxlength="120" required style="padding:9px;border:1px solid var(--border);border-radius:6px">
       <input id="sEdad" placeholder="Edad (años)" type="number" min="0" max="120" required style="padding:9px;border:1px solid var(--border);border-radius:6px">
       <input id="sCelular" placeholder="Celular del paciente (9 dígitos)" inputmode="numeric" required style="padding:9px;border:1px solid var(--border);border-radius:6px">
+      <input id="sCelular2" placeholder="2.º celular (opcional, solo si el 1.º no contesta)" inputmode="numeric" style="grid-column:1/-1;padding:9px;border:1px solid var(--border);border-radius:6px">
       <input id="sDireccion" placeholder="Dirección exacta" maxlength="200" required style="grid-column:1/-1;padding:9px;border:1px solid var(--border);border-radius:6px">
       <input id="sDistrito" placeholder="Distrito" maxlength="80" required style="padding:9px;border:1px solid var(--border);border-radius:6px">
       <input id="sReferencia" placeholder="Referencia (ej. frente al parque)" maxlength="200" style="padding:9px;border:1px solid var(--border);border-radius:6px">
@@ -501,7 +503,7 @@ function renderSolicitudes(sols){
         ${s.programada_para ? `<div class="muted"><b>📅 ${esc(fmtProgramada(s.programada_para))}</b></div>` : ''}
         ${s.contacto_telefono ? `<div class="muted">Contacto en el lugar: ${esc(s.contacto_nombre || '')} · ${esc(s.contacto_telefono)}</div>` : ''}
         ${s.reprogramaciones ? `<div class="muted">🔁 Reprogramado ${s.reprogramaciones} ${s.reprogramaciones === 1 ? 'vez' : 'veces'}</div>` : ''}
-        <div class="muted">${esc(s.cliente_nombre || 'Cliente')} · ${esc(s.cliente_telefono || '')} · ${demora ? `<b style="color:var(--danger)">⏱ ${esperaBusq} min buscando</b>` : (espera ?? '?') + ' min'}${s.canal === 'callcenter' ? ' · 📞 Call center' : ''}</div>
+        <div class="muted">${esc(s.cliente_nombre || 'Cliente')} · ${esc(s.cliente_telefono || '')}${s.cliente_telefono_alterno ? ' / ' + esc(s.cliente_telefono_alterno) : ''} · ${demora ? `<b style="color:var(--danger)">⏱ ${esperaBusq} min buscando</b>` : (espera ?? '?') + ' min'}${s.canal === 'callcenter' ? ' · 📞 Call center' : ''}</div>
         ${(s.sintomas || s.alergias || s.antecedentes) ? `<div class="muted" style="background:#fff8e8;border-radius:6px;padding:5px 7px;margin-top:3px">
           ${s.paciente_dni ? 'DNI ' + esc(s.paciente_dni) : ''}${s.paciente_edad != null ? ' · ' + esc(s.paciente_edad) + ' años' : ''}<br>
           <b>Síntomas:</b> ${esc(s.sintomas || '—')}<br><b>Antecedentes:</b> ${esc(s.antecedentes || '—')}<br>
@@ -1278,6 +1280,7 @@ function abrirEditarServicio(s){
   const set = (id, v) => { document.getElementById(id).value = v == null ? '' : v; };
   set('sTipo', s.tipo_servicio); set('sDni', s.paciente_dni); set('sNombre', s.cliente_nombre); set('sEdad', s.paciente_edad);
   set('sCelular', String(s.cliente_telefono || '').replace(/^51/, ''));
+  set('sCelular2', String(s.cliente_telefono_alterno || '').replace(/^51/, ''));
   set('sDireccion', s.direccion); set('sDistrito', s.distrito); set('sReferencia', s.referencia);
   set('sSintomas', s.sintomas); set('sAntecedentes', s.antecedentes); set('sAlergias', s.alergias);
   set('sCopago', s.copago_monto); set('sFormaPago', s.forma_pago);
@@ -1457,6 +1460,7 @@ function indRango(dias){
   document.getElementById('indDesde').value = f(ini); document.getElementById('indHasta').value = f(hoy);
   cargarIndicadores();
 }
+document.getElementById('btnEncuestas').onclick = () => { window.open('/mad/encuestas', '_blank'); };
 document.getElementById('btnIndicadores').onclick = () => { document.getElementById('modalInd').style.display = 'flex'; cargarIndicadores(); };
 document.getElementById('btnCerrarInd').onclick = () => { document.getElementById('modalInd').style.display = 'none'; };
 document.getElementById('indAplicar').onclick = cargarIndicadores;
@@ -1519,7 +1523,7 @@ document.getElementById('formServicio').onsubmit = async (e) => {
   try {
     const cuerpo = {
         tipo_servicio: v('sTipo'), paciente_dni: v('sDni'), paciente_nombre: v('sNombre'),
-        paciente_edad: v('sEdad'), paciente_celular: v('sCelular'),
+        paciente_edad: v('sEdad'), paciente_celular: v('sCelular'), paciente_celular2: v('sCelular2'),
         direccion: v('sDireccion'), distrito: v('sDistrito'), referencia: v('sReferencia'),
         lat: coordsSrv.lat, lng: coordsSrv.lng,
         sintomas: v('sSintomas'), antecedentes: v('sAntecedentes'), alergias: v('sAlergias'), copago_monto: v('sCopago'), forma_pago: v('sFormaPago'),

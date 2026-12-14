@@ -74,7 +74,7 @@ RADIO_MAXIMO_METROS = 40000     # radios de búsqueda: 5, 12.5, 20, 27.5, 35 y 4
 ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS = 45   # menor que el intervalo del scheduler (60 s)
 MAD_ALERTA_CELULARES = [c.strip() for c in os.environ.get("MAD_ALERTA_CELULARES", "").split(",") if c.strip()]
 # Cambiar este valor (y APP_VERSION en proveedor.html) cada vez que se publique una versión nueva del panel
-MAD_APP_VERSION = "2026-12-10.1"
+MAD_APP_VERSION = "2026-12-14.1"
 # Ubicación vieja tolerada: un doctor "disponible" recibe ofertas según su ÚLTIMA posición conocida mientras
 # no pase de este tiempo; pasado esto se desconecta solo. Con avisos push el doctor no necesita tener la app abierta.
 MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.0")      # versión vigente de la app Android (APK)
@@ -128,7 +128,7 @@ MAD_LIB_ALERTA_7D = 2
 MAD_LIB_ALERTA_30D = 4
 
 # Servicios programados
-MAD_PROG_MIN_MIN = 60
+MAD_PROG_MIN_MIN = 10
 MAD_PROG_MAX_DIAS = 14
 MAD_PROG_ACTIVAR_MIN = 45
 MAD_PROG_MAX_ACTIVAS = 3
@@ -818,6 +818,20 @@ def _base_url():
     return os.environ.get("BASE_URL", "https://sntspe.com")
 
 
+def _celular_alterno(data, principal):
+    """Segundo celular opcional (solo dato de contacto). Devuelve (valor|None, error|None)."""
+    crudo = re.sub(r"\D", "", str(data.get("paciente_celular2") or ""))
+    if not crudo:
+        return None, None
+    if len(crudo) == 9 and crudo.startswith("9"):
+        crudo = "51" + crudo
+    if not re.fullmatch(r"51\d{9}", crudo):
+        return None, "El segundo celular no es válido (9 dígitos, empieza con 9)"
+    if crudo == principal:
+        return None, "El segundo celular debe ser distinto al primero"
+    return crudo, None
+
+
 def _err(msg, code=400, **extra):
     return (json.dumps({"error": msg, **extra}, ensure_ascii=False), code, HEADERS)
 
@@ -884,10 +898,10 @@ def crear_solicitud(telefono, lat, lng, tipo_servicio, destino_clinica_id=None,
                                      destino_clinica_id, programada_para, contacto_nombre,
                                      contacto_telefono, estado,
                                      paciente_dni, paciente_edad, sintomas, antecedentes, alergias,
-                                     canal, creado_por_usuario_id, copago_monto, forma_pago)
+                                     canal, creado_por_usuario_id, copago_monto, forma_pago, cliente_telefono_alterno)
             VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
                     %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id, tracking_token
         """, (telefono, cliente_nombre, tipo_servicio, lng, lat,
               direccion, distrito, referencia, destino_clinica_id,
@@ -895,7 +909,7 @@ def crear_solicitud(telefono, lat, lng, tipo_servicio, destino_clinica_id=None,
               extra.get("paciente_dni"), extra.get("paciente_edad"), extra.get("sintomas"),
               extra.get("antecedentes"), extra.get("alergias"),
               extra.get("canal") or "webchat", extra.get("creado_por_usuario_id"),
-              extra.get("copago_monto"), extra.get("forma_pago")))
+              extra.get("copago_monto"), extra.get("forma_pago"), extra.get("telefono_alterno")))
         solicitud_id, tracking_token = cur.fetchone()
         if extra.get("creado_por_usuario_id"):
             _mad_audit(cur, extra["creado_por_usuario_id"], "servicio_crear", f"solicitud:{solicitud_id}",
@@ -1019,6 +1033,9 @@ def handle_mad_admin_crear_solicitud(request):
         cel = "51" + cel
     if not re.fullmatch(r"51\d{9}", cel):
         return _err("El celular del paciente no es válido (9 dígitos, empieza con 9)")
+    cel2, e2 = _celular_alterno(data, cel)
+    if e2:
+        return _err(e2)
 
     direccion  = _txt("direccion", 200)
     distrito   = _txt("distrito", 80).upper()
@@ -1069,7 +1086,7 @@ def handle_mad_admin_crear_solicitud(request):
     extra = {"copago_monto": copago, "forma_pago": forma_pago,
              "paciente_dni": dni, "paciente_edad": edad, "sintomas": sintomas,
              "antecedentes": antecedentes, "alergias": alergias,
-             "canal": "callcenter", "creado_por_usuario_id": s["id"]}
+             "canal": "callcenter", "creado_por_usuario_id": s["id"], "telefono_alterno": cel2}
     try:
         resultado = crear_solicitud(cel, lat, lng, tipo_servicio, None, direccion, distrito, referencia,
                                     nombre, programada_para, None, None,
@@ -2068,6 +2085,181 @@ def handle_mad_monitor(request):
 def handle_mad_empresa_pagina(request):
     return _servir_html("mad_empresa.html")
 
+@con_log_errores
+def handle_mad_empresa_recordatorio_ok(request, solicitud_id):
+    """Empresa: confirma que ya avisó al doctor de un servicio programado (apaga el recordatorio de 60 min)."""
+    s, err = _mad_empresa_ctx(request)
+    if err:
+        return err
+    if not str(solicitud_id).isdigit():
+        return _err("Solicitud inválida")
+    sid = int(solicitud_id)
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""UPDATE solicitudes SET recordatorio_ok_en = NOW()
+                       WHERE id = %s AND (empresa_reservada_id = %s OR empresa_id = %s)
+                       RETURNING id""", (sid, s["empresa_id"], s["empresa_id"]))
+        if not cur.fetchone():
+            conn.rollback()
+            return _mad_json({"error": "Servicio no encontrado"}, 404)
+        _mad_audit(cur, s["id"], "programado_recordatorio_ok", f"solicitud:{sid}")
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return _mad_json({"ok": True})
+
+
+# ── Encuesta de satisfacción (cliente, por enlace de seguimiento) ──
+ENCUESTA_PREGUNTAS = ("programacion", "doctor", "gps", "general")
+
+
+@con_log_errores
+def handle_encuesta_cliente(request, tracking_token):
+    """El cliente califica (1 a 5) la atención de Sanitas, al doctor, el seguimiento por GPS y la experiencia general.
+    Solo cuando el servicio terminó y una sola vez por servicio."""
+    if not _uuid_valido(tracking_token):
+        return (json.dumps({"error": "no encontrado"}), 404, HEADERS)
+    data = request.get_json(force=True, silent=True) or {}
+    vals = {}
+    for k in ENCUESTA_PREGUNTAS:
+        try:
+            v = int(data.get(k))
+        except (TypeError, ValueError):
+            v = 0
+        if v < 1 or v > 5:
+            return _err("Califica las 4 preguntas de 1 a 5 estrellas")
+        vals[k] = v
+    comentario = str(data.get("comentario") or "").strip()[:500] or None
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""SELECT s.id, s.estado, s.tipo_servicio, s.proveedor_id, COALESCE(s.empresa_id, p.empresa_id),
+                              s.origen_distrito, s.canal
+                       FROM solicitudes s LEFT JOIN proveedores p ON p.id = s.proveedor_id
+                       WHERE s.tracking_token = %s FOR UPDATE OF s""", (tracking_token,))
+        r = cur.fetchone()
+        if not r:
+            return (json.dumps({"error": "no encontrado"}), 404, HEADERS)
+        if r[1] != "finalizado":
+            return _err("La encuesta se habilita cuando el servicio termina", 409)
+        cur.execute("""
+            INSERT INTO encuestas_mad (solicitud_id, p_programacion, p_doctor, p_gps, p_general, comentario,
+                                       tipo_servicio, proveedor_id, empresa_id, distrito, canal)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (solicitud_id) DO NOTHING RETURNING id
+        """, (r[0], vals["programacion"], vals["doctor"], vals["gps"], vals["general"], comentario,
+              r[2], r[3], r[4], r[5], r[6]))
+        if not cur.fetchone():
+            conn.rollback()
+            return _err("Ya respondiste esta encuesta. ¡Gracias!", 409)
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    return (json.dumps({"ok": True}), 200, HEADERS)
+
+
+def _prom(lista):
+    lista = [x for x in lista if x is not None]
+    return round(sum(lista) / len(lista), 2) if lista else None
+
+
+def _pct_favorable(lista):
+    lista = [x for x in lista if x is not None]
+    return round(100.0 * sum(1 for x in lista if x >= 4) / len(lista), 1) if lista else None
+
+
+@con_log_errores
+def handle_mad_admin_encuestas(request):
+    """Dashboard de encuestas (monitor de Sanitas). Filtros: desde, hasta (AAAA-MM-DD, hora de Lima), empresa_id, tipo."""
+    s, err = _mad_exigir(request, "coordinador")
+    if err:
+        return err
+    hoy = datetime.now(LIMA_TZ).date()
+
+    def _fecha(txt, defecto):
+        try:
+            return datetime.strptime(str(txt), "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            return defecto
+    hasta = _fecha(request.args.get("hasta"), hoy)
+    desde = _fecha(request.args.get("desde"), hasta - timedelta(days=29))
+    if desde > hasta:
+        desde, hasta = hasta, desde
+    emp = request.args.get("empresa_id")
+    emp = int(emp) if emp and str(emp).isdigit() else None
+    tipo = request.args.get("tipo")
+    tipo = tipo if tipo in ("MAD", "AMBULANCIA") else None
+
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT e.id, e.solicitud_id, e.p_programacion, e.p_doctor, e.p_gps, e.p_general, e.comentario,
+                   (e.creado_en AT TIME ZONE 'America/Lima')::date, e.creado_en, e.tipo_servicio, e.distrito,
+                   e.empresa_id, em.nombre, e.proveedor_id, p.nombre
+            FROM encuestas_mad e
+            LEFT JOIN mad_empresas em ON em.id = e.empresa_id
+            LEFT JOIN proveedores p ON p.id = e.proveedor_id
+            WHERE (e.creado_en AT TIME ZONE 'America/Lima')::date BETWEEN %s AND %s
+              AND (%s::int IS NULL OR e.empresa_id = %s::int)
+              AND (%s::text IS NULL OR e.tipo_servicio = %s::text)
+            ORDER BY e.creado_en DESC
+            LIMIT 20000
+        """, (desde, hasta, emp, emp, tipo, tipo))
+        filas = cur.fetchall()
+        cur.execute("""
+            SELECT COUNT(*) FROM solicitudes s LEFT JOIN proveedores p ON p.id = s.proveedor_id
+            WHERE s.estado = 'finalizado'
+              AND (s.finalizado_en AT TIME ZONE 'America/Lima')::date BETWEEN %s AND %s
+              AND (%s::int IS NULL OR COALESCE(s.empresa_id, p.empresa_id) = %s::int)
+              AND (%s::text IS NULL OR s.tipo_servicio = %s::text)
+        """, (desde, hasta, emp, emp, tipo, tipo))
+        finalizados = cur.fetchone()[0]
+    finally:
+        cur.close(); conn.close()
+
+    claves = ("programacion", "doctor", "gps", "general")
+    col = {"programacion": 2, "doctor": 3, "gps": 4, "general": 5}
+    resumen = {
+        "respuestas": len(filas), "finalizados": finalizados,
+        "tasa_respuesta": round(100.0 * len(filas) / finalizados, 1) if finalizados else None,
+        "promedios": {k: _prom([f[col[k]] for f in filas]) for k in claves},
+        "favorables": {k: _pct_favorable([f[col[k]] for f in filas]) for k in claves},
+        "distribucion": {k: [sum(1 for f in filas if f[col[k]] == n) for n in (1, 2, 3, 4, 5)] for k in claves},
+        "con_nota_baja": sum(1 for f in filas if min(f[2], f[3], f[4], f[5]) <= 2),
+    }
+
+    def _grupo(clave_fn, nombre_fn):
+        grupos = {}
+        for f in filas:
+            grupos.setdefault(clave_fn(f), []).append(f)
+        salida = []
+        for k, lst in grupos.items():
+            salida.append({"id": k, "nombre": nombre_fn(lst[0]), "respuestas": len(lst),
+                           **{c: _prom([x[col[c]] for x in lst]) for c in claves}})
+        return sorted(salida, key=lambda x: (-x["respuestas"], x["nombre"] or ""))
+
+    por_dia = {}
+    for f in filas:
+        por_dia.setdefault(f[7], []).append(f)
+    return _mad_json({
+        "desde": desde.isoformat(), "hasta": hasta.isoformat(),
+        "resumen": resumen,
+        "por_dia": [{"fecha": d.isoformat(), "respuestas": len(l), "general": _prom([x[5] for x in l]),
+                     "doctor": _prom([x[3] for x in l])} for d, l in sorted(por_dia.items())],
+        "por_empresa": _grupo(lambda f: f[11], lambda f: f[12] or "Sin empresa"),
+        "por_doctor": _grupo(lambda f: f[13], lambda f: f[14] or "Sin doctor")[:50],
+        "comentarios": [{
+            "solicitud_id": f[1], "fecha": f[8].isoformat() if f[8] else None, "comentario": f[6],
+            "programacion": f[2], "doctor": f[3], "gps": f[4], "general": f[5],
+            "empresa": f[12], "doctor_nombre": f[14], "distrito": f[10],
+        } for f in filas if f[6] or min(f[2], f[3], f[4], f[5]) <= 2][:80],
+    })
+
+
+def handle_mad_encuestas_pagina(request):
+    return _servir_html("mad_encuestas.html")
+
+
 
 def handle_pwa_manifest(request):
     manifest = {
@@ -2265,6 +2457,15 @@ def obtener_estado_tracking(tracking_token):
             eta_min = _calcular_eta_min(cur, dist_m, estado)
         novedades = _listar_novedades(cur, sol_id) if estado in ESTADOS_NOVEDAD else []
         mis_mensajes = _listar_mensajes_cliente(cur, sol_id) if estado in ESTADOS_NOVEDAD else []
+        encuesta_respondida = False
+        if estado == 'finalizado':
+            try:
+                cur.execute("SELECT 1 FROM encuestas_mad WHERE solicitud_id = %s", (sol_id,))
+                encuesta_respondida = cur.fetchone() is not None
+            except Exception as e:
+                conn.rollback()
+                encuesta_respondida = True       # si la tabla aún no existe, no se ofrece la encuesta
+                logging.warning(f"[MAD] encuesta: {e}")
     finally:
         cur.close(); conn.close()
 
@@ -2293,6 +2494,8 @@ def obtener_estado_tracking(tracking_token):
         'creado_en': _iso(creado_en),
         'puede_reprogramar': (programada_para is not None and estado in ESTADOS_REPROGRAMABLES
                               and n_repro < MAD_MAX_REPROGRAMACIONES),
+        'puede_encuesta': estado == 'finalizado' and not encuesta_respondida,
+        'tuvo_doctor': nombre is not None,
     }, ensure_ascii=False), 200, HEADERS)
 
 
@@ -2796,7 +2999,7 @@ def handle_estado_actual_proveedor(request, proveedor_id):
                    ST_Y(origen::geometry) AS lat, ST_X(origen::geometry) AS lng,
                    programada_para, contacto_nombre, contacto_telefono,
                    paciente_dni, paciente_edad, sintomas, antecedentes, alergias,
-                   copago_monto, forma_pago
+                   copago_monto, forma_pago, cliente_telefono_alterno
             FROM solicitudes
             WHERE proveedor_id = %s AND estado IN ('asignado', 'en_camino', 'llego', 'en_atencion')
             ORDER BY asignado_en DESC LIMIT 1
@@ -2806,10 +3009,10 @@ def handle_estado_actual_proveedor(request, proveedor_id):
         if row_servicio:
             (sol_id, tipo_servicio, estado, tel, nombre_cliente, direccion, distrito, referencia,
              lat, lng, programada_para, contacto_nombre, contacto_telefono,
-             p_dni, p_edad, p_sintomas, p_antec, p_alergias, p_copago, p_forma) = row_servicio
+             p_dni, p_edad, p_sintomas, p_antec, p_alergias, p_copago, p_forma, tel_alterno) = row_servicio
             servicio_activo = {
                 "solicitud_id": sol_id, "tipo_servicio": tipo_servicio, "estado": estado,
-                "cliente_telefono": tel, "cliente_nombre": nombre_cliente,
+                "cliente_telefono": tel, "cliente_telefono_alterno": tel_alterno, "cliente_nombre": nombre_cliente,
                 "direccion": direccion, "distrito": distrito, "referencia": referencia,
                 "origen_lat": lat, "origen_lng": lng,
                 "programada_para": programada_para.isoformat() if programada_para else None,
@@ -4351,6 +4554,9 @@ def handle_mad_admin_editar_programada(request, solicitud_id):
         cel = "51" + cel
     if not re.fullmatch(r"51\d{9}", cel):
         return _err("El celular del paciente no es válido (9 dígitos, empieza con 9)")
+    cel2, e2 = _celular_alterno(data, cel)
+    if e2:
+        return _err(e2)
     direccion = _txt("direccion", 200)
     distrito = _txt("distrito", 80).upper()
     referencia = _txt("referencia", 200) or None
@@ -4426,14 +4632,14 @@ def handle_mad_admin_editar_programada(request, solicitud_id):
                         or abs(lat - (lat_ant or 0)) > 0.0001 or abs(lng - (lng_ant or 0)) > 0.0001)
         cur.execute("""
             UPDATE solicitudes
-            SET cliente_nombre = %s, cliente_telefono = %s, paciente_dni = %s, paciente_edad = %s,
+            SET cliente_nombre = %s, cliente_telefono = %s, cliente_telefono_alterno = %s, paciente_dni = %s, paciente_edad = %s,
                 origen = ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
                 origen_direccion_texto = %s, origen_distrito = %s, origen_referencia = %s,
                 sintomas = %s, antecedentes = %s, alergias = %s, copago_monto = %s, forma_pago = %s,
                 programada_para = %s,
                 alerta_cobertura_nivel = CASE WHEN %s THEN 0 ELSE alerta_cobertura_nivel END
             WHERE id = %s
-        """, (nombre, cel, dni, edad, lng, lat, direccion, distrito, referencia, sintomas, antecedentes, alergias,
+        """, (nombre, cel, cel2, dni, edad, lng, lat, direccion, distrito, referencia, sintomas, antecedentes, alergias,
               copago, forma_pago, nueva_prog, cambia_hora, sid))
         _mad_audit(cur, s["id"], "programado_editar", f"solicitud:{sid}",
                    {"hora_anterior": prog_ant.isoformat() if prog_ant else None, "hora_nueva": nueva_prog.isoformat(),
@@ -4646,7 +4852,7 @@ def handle_mad_monitor_datos(request):
                       AND pe3.actualizado_en > NOW() - INTERVAL '{MAD_COBERTURA_SENAL_MIN} minutes'
                       AND ST_DWithin(pe3.ubicacion, s.origen, {RADIO_MAXIMO_METROS})) AS conectados_cerca,
                    COALESCE(s.busqueda_desde, s.creado_en) AS busqueda_desde,
-                   s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre
+                   s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre, s.cliente_telefono_alterno
             FROM solicitudes s
             LEFT JOIN proveedores p ON p.id = s.proveedor_id
             LEFT JOIN mad_empresas em ON em.id = p.empresa_id
@@ -4687,6 +4893,7 @@ def handle_mad_monitor_datos(request):
                 "copago_monto": float(r[31]) if r[31] is not None else None, "forma_pago": r[32],
                 "empresa_reservada_id": r[35], "empresa_reservada": r[36],
                 "proveedor_reservado_id": r[37], "proveedor_reservado": r[38],
+                "cliente_telefono_alterno": r[39],
             })
 
         cur.execute("""
@@ -5070,9 +5277,39 @@ def handle_mad_empresa_ofertas(request):
                     "doctores": [{"id": d[0], "nombre": d[1], "en_linea": d[3] == "disponible"}
                                  for d in docs_emp if d[2] in (r[1], "AMBOS")],
                 })
+
+        # Recordatorio: faltando 60 min (o menos) para un programado de esta empresa, hasta que confirme "ya avisé al doctor"
+        recordatorios = []
+        try:
+            cur.execute("""
+                SELECT s.id, s.tipo_servicio, s.programada_para, s.origen_direccion_texto, s.origen_distrito, s.origen_referencia,
+                       s.estado, COALESCE(pa.nombre, pr.nombre), pa.telefono, pr.telefono
+                FROM solicitudes s
+                LEFT JOIN proveedores pa ON pa.id = s.proveedor_id
+                LEFT JOIN proveedores pr ON pr.id = s.proveedor_reservado_id
+                WHERE s.programada_para IS NOT NULL
+                  AND (s.recordatorio_ok_en IS NULL OR s.recordatorio_ok_en < s.programada_para - INTERVAL '60 minutes')
+                  AND s.programada_para <= NOW() + INTERVAL '60 minutes'
+                  AND s.programada_para > NOW() - INTERVAL '30 minutes'
+                  AND ((s.estado = 'programada' AND s.empresa_reservada_id = %s)
+                       OR (s.estado = 'asignado' AND s.empresa_id = %s))
+                ORDER BY s.programada_para
+            """, (eid, eid))
+            ahora_r = datetime.now(LIMA_TZ)
+            for r in cur.fetchall():
+                recordatorios.append({
+                    "solicitud_id": r[0], "tipo": r[1], "programada_para": r[2].isoformat() if r[2] else None,
+                    "minutos": int((r[2] - ahora_r).total_seconds() // 60) if r[2] else None,
+                    "direccion": r[3], "distrito": r[4], "referencia": r[5],
+                    "doctor": r[7], "doctor_telefono": r[8] or r[9], "tiene_doctor": bool(r[7]),
+                })
+        except Exception as e:
+            conn.rollback()
+            logging.warning(f"[MAD] recordatorios de programados: {e}")
     finally:
         cur.close(); conn.close()
-    return _mad_json({"pendientes": pendientes, "por_asignar": por_asignar, "programados": programados, "alarma": _alarma_cfg()})
+    return _mad_json({"pendientes": pendientes, "por_asignar": por_asignar, "programados": programados,
+                      "recordatorios": recordatorios, "alarma": _alarma_cfg()})
 
 
 @con_log_errores
@@ -5963,6 +6200,10 @@ def mad_router(request, path):
     # ── Monitor y administración (coordinador) ──
     if path == "/mad/monitor" and m == "GET":
         return handle_mad_monitor(request)
+    if path == "/mad/encuestas" and m == "GET":
+        return handle_mad_encuestas_pagina(request)
+    if path == "/mad/admin/encuestas" and m == "GET":
+        return handle_mad_admin_encuestas(request)
     if path == "/mad/monitor/datos" and m == "GET":
         return handle_mad_monitor_datos(request)
     if path == "/mad/admin/usuarios" and m == "GET":
@@ -6046,6 +6287,8 @@ def mad_router(request, path):
         if x and x.isdigit(): return handle_mad_empresa_oferta_accion(request, int(x), "aceptar")
         x = _entre(path, "/mad/empresa/ofertas/", "/rechazar")
         if x and x.isdigit(): return handle_mad_empresa_oferta_accion(request, int(x), "rechazar")
+        x = _entre(path, "/mad/empresa/solicitudes/", "/recordatorio-ok")
+        if x and x.isdigit(): return handle_mad_empresa_recordatorio_ok(request, int(x))
         x = _entre(path, "/mad/empresa/solicitudes/", "/asignar-programado")
         if x: return handle_mad_empresa_programado_asignar(request, x)
         x = _entre(path, "/mad/empresa/solicitudes/", "/asignar")
@@ -6168,6 +6411,8 @@ def mad_router(request, path):
             if x: return handle_cancelar_solicitud_cliente(request, x)
             x = _entre(path, "/track/", "/mensaje")
             if x: return handle_mensaje_cliente(request, x)
+            x = _entre(path, "/track/", "/encuesta")
+            if x: return handle_encuesta_cliente(request, x)
             x = _entre(path, "/track/", "/cambiar-medico")
             if x: return handle_cambiar_medico_cliente(request, x)
             x = _entre(path, "/track/", "/reprogramar")

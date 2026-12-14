@@ -429,6 +429,22 @@
   #rpMapa{ height:200px; border-radius:12px; margin:6px 0; }
   .pin-rp{ width:22px; height:22px; border-radius:50%; background:var(--danger); border:3px solid #fff; box-shadow:0 2px 8px rgba(0,0,0,.4); }
   .btn-ok{ background:var(--teal-mid); color:#fff; }
+  .encuesta{ margin:14px 20px 0; background:#fff; border:2px solid var(--teal-mid); border-radius:var(--radius); padding:16px; }
+  .encuesta h3{ font-family:'Fraunces',serif; font-weight:500; font-size:17px; margin:0 0 2px; }
+  .encuesta .sub{ font-size:12.5px; color:var(--muted); margin-bottom:10px; }
+  .enc-preg{ padding:10px 0; border-top:1px solid var(--line); }
+  .enc-preg:first-of-type{ border-top:none; }
+  .enc-preg .t{ font-size:14px; margin-bottom:6px; line-height:1.3; }
+  .estrellas{ display:flex; gap:4px; }
+  .estrellas button{ flex:1; border:1px solid var(--line); background:#fff; border-radius:10px; padding:8px 0; font-size:22px; line-height:1;
+    color:#c9d3cf; cursor:pointer; }
+  .estrellas button.on{ background:#fff7e0; border-color:#e8c46a; color:#e0a21a; }
+  .enc-etq{ display:flex; justify-content:space-between; font-size:11px; color:var(--muted); margin-top:3px; }
+  .encuesta textarea{ width:100%; min-height:60px; border:1px solid var(--line); border-radius:10px; padding:10px; font-family:inherit; font-size:14px; margin-top:10px; resize:vertical; }
+  .encuesta .enviar{ width:100%; margin-top:10px; padding:13px; border:none; border-radius:12px; background:var(--teal-mid); color:#fff; font-weight:700; font-size:15px; cursor:pointer; }
+  .encuesta .enviar:disabled{ opacity:.55; }
+  .encuesta .enc-err{ color:var(--danger); font-size:12.5px; min-height:16px; margin-top:6px; }
+  .encuesta.gracias{ text-align:center; border-color:var(--line); }
   .btn-mini{ border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 10px; font-size:12.5px; cursor:pointer; margin-right:6px; }
 </style>
 </head>
@@ -480,6 +496,19 @@
   <div class="cancel-wrap" id="cancelWrap" style="display:none">
     <button class="btn-reprog" id="btnReprogramar" style="display:none">📅 Cambiar fecha, hora o lugar</button>
     <button class="btn-cancelar" id="btnCancelar">Cancelar servicio</button>
+  </div>
+
+  <div class="encuesta" id="boxEncuesta" style="display:none">
+    <h3>¿Cómo fue tu experiencia?</h3>
+    <div class="sub">Son 4 preguntas, toma menos de 1 minuto. Toca las estrellas (1 = mala, 5 = excelente).</div>
+    <div id="encPreguntas"></div>
+    <textarea id="encComentario" maxlength="500" placeholder="¿Algo que quieras contarnos? (opcional)"></textarea>
+    <div class="enc-err" id="encError"></div>
+    <button class="enviar" id="encEnviar" disabled>Enviar encuesta</button>
+  </div>
+  <div class="encuesta gracias" id="boxEncuestaGracias" style="display:none">
+    <h3>¡Gracias por tu opinión! 💚</h3>
+    <div class="sub" style="margin:4px 0 0">Nos ayuda a mejorar el servicio.</div>
   </div>
 
   <div class="novedades" id="boxNovedades" style="display:none">
@@ -703,8 +732,71 @@ document.getElementById('formChat').onsubmit = async (e) => {
   btn.disabled = false;
 };
 
+/* =========================================================
+   ENCUESTA (al finalizar el servicio)
+   ========================================================= */
+const PREGUNTAS_ENC = [
+  { k:'programacion', t:'¿Cómo fue la atención de Sanitas al solicitar o programar tu servicio?' },
+  { k:'doctor',       t:'¿Cómo fue la atención del médico o del personal que te atendió?' },
+  { k:'gps',          t:'¿Qué tan útil te resultó seguir al médico en el mapa (GPS)?' },
+  { k:'general',      t:'En general, ¿qué tan satisfecho quedaste con el servicio?' },
+];
+const respEnc = {};
+let encDibujada = false, encEnviada = false;
+
+function dibujarEncuesta(){
+  if (encDibujada) return;
+  encDibujada = true;
+  const cont = document.getElementById('encPreguntas');
+  cont.textContent = '';
+  PREGUNTAS_ENC.forEach(q => {
+    const bloque = document.createElement('div'); bloque.className = 'enc-preg';
+    const t = document.createElement('div'); t.className = 't'; t.textContent = q.t;
+    const fila = document.createElement('div'); fila.className = 'estrellas';
+    for (let n = 1; n <= 5; n++){
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = '★'; b.setAttribute('aria-label', `${n} de 5`);
+      b.onclick = () => {
+        respEnc[q.k] = n;
+        [...fila.children].forEach((x, i) => x.classList.toggle('on', i < n));
+        document.getElementById('encEnviar').disabled = PREGUNTAS_ENC.some(p => !respEnc[p.k]);
+      };
+      fila.appendChild(b);
+    }
+    const etq = document.createElement('div'); etq.className = 'enc-etq';
+    etq.innerHTML = '<span>Mala</span><span>Excelente</span>';
+    bloque.append(t, fila, etq); cont.appendChild(bloque);
+  });
+}
+
+function renderEncuesta(data){
+  const mostrar = !!data.puede_encuesta && !encEnviada;
+  document.getElementById('boxEncuesta').style.display = mostrar ? 'block' : 'none';
+  if (mostrar) dibujarEncuesta();
+  document.getElementById('boxEncuestaGracias').style.display = encEnviada ? 'block' : 'none';
+}
+
+document.getElementById('encEnviar').onclick = async () => {
+  const btn = document.getElementById('encEnviar'), err = document.getElementById('encError');
+  err.textContent = ''; btn.disabled = true; btn.textContent = 'Enviando…';
+  try{
+    const res = await fetch(`/track/${TRACKING_TOKEN}/encuesta`, {
+      method:'POST', headers:{ 'Content-Type':'application/json' },
+      body: JSON.stringify(Object.assign({}, respEnc, { comentario: document.getElementById('encComentario').value }))
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok || res.status === 409){ encEnviada = true; renderEncuesta({ puede_encuesta:false }); return; }
+    err.textContent = d.error || 'No se pudo enviar. Intenta de nuevo.';
+  }catch(e){
+    err.textContent = 'Sin conexión. Intenta de nuevo.';
+  }finally{
+    btn.textContent = 'Enviar encuesta';
+    btn.disabled = PREGUNTAS_ENC.some(p => !respEnc[p.k]) || encEnviada;
+  }
+};
+
 function render(data){
   datosTracking = data;
+  renderEncuesta(data);
   ultimaActMs = Date.now();
   const buscando = data.estado === 'buscando_proveedor';
   document.body.classList.toggle('buscando', buscando);
@@ -967,7 +1059,7 @@ function abrirReprogramar(){
   rpOrigen = [d.origen.lat, d.origen.lng];
   const f = document.getElementById('rpFecha');
   f.value = aInputLima(new Date(d.programada_para));
-  f.min = aInputLima(new Date(Date.now() + 60 * 60000));
+  f.min = aInputLima(new Date(Date.now() + 10 * 60000));
   f.max = aInputLima(new Date(Date.now() + 14 * 24 * 3600000));
   document.getElementById('rpDireccion').value = d.direccion || '';
   document.getElementById('rpDistrito').value = d.distrito || '';

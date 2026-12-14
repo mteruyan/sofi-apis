@@ -90,6 +90,11 @@
     <h3 style="margin:0 0 8px">🔔 Solicitudes para tu empresa</h3>
     <div id="listaOfertas"></div>
   </div>
+  <div class="card" id="panelRecordatorios" style="display:none;border:2px solid #C0392B;background:#fff7f5">
+    <h3 style="margin:0 0 4px">⏰ Recordatorio: avisa a tu doctor</h3>
+    <div class="muted" style="margin-bottom:8px">Estos servicios programados empiezan en una hora o menos. Confirma cuando ya le avisaste al doctor.</div>
+    <div id="listaRecordatorios"></div>
+  </div>
   <div class="card" id="panelProgramados" style="display:none;border:2px solid #1F6FB2">
     <h3 style="margin:0 0 4px">📅 Servicios programados para tu empresa</h3>
     <div class="muted" style="margin-bottom:8px">El monitor los reservó para ti. Elige desde ya el doctor que los atenderá: no queda ocupado hasta la hora del servicio, y se le avisa por la app. Puedes cambiarlo mientras no empiece la búsqueda.</div>
@@ -585,6 +590,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden){ car
 
 /* ───────── Ofertas: aceptar y asignar doctor ───────── */
 let ofertasPrevias = new Set();
+let recordatoriosPrevios = null;
 let programadosPrevios = null;   // null = primera carga (no suena por lo que ya estaba)
 // Ajustes del aviso: los fija Sanitas desde el monitor; el volumen lo puede regular cada empresa en su equipo (se guarda en este navegador)
 let alarmaCfg = { activa: true, volumen: 8, sirena: true, continua: true };
@@ -667,6 +673,36 @@ function alarmaIniciar(cfg, segundos){
   alarmaTimer = setTimeout(() => { alarmaDetener(); alarmaCerradaPorTiempo = true; }, seg * 1000);
   setTimeout(_avisoSonido, 300);
 }
+function pintarRecordatorios(lista){
+  const ids = new Set(lista.map(x => x.solicitud_id));
+  const nuevo = recordatoriosPrevios !== null && [...ids].some(i => !recordatoriosPrevios.has(i));
+  const primera = recordatoriosPrevios === null && ids.size > 0;
+  if ((nuevo || primera) && alarmaCfg.activa){
+    try { if (navigator.vibrate) navigator.vibrate([300,150,300,150,300]); } catch (e) {}
+    try { alarmaIniciar(Object.assign({}, cfgAlarmaEfectiva(), { continua:false })); } catch (e) {}
+  }
+  recordatoriosPrevios = ids;
+  $('panelRecordatorios').style.display = lista.length ? 'block' : 'none';
+  const nom = t => t === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio';
+  const hora = iso => new Date(iso).toLocaleTimeString('es-PE', { hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' });
+  $('listaRecordatorios').innerHTML = lista.map(x => `
+    <div style="border:1px solid #e3b4ad;background:#fff;border-radius:8px;padding:10px;margin-bottom:8px">
+      <b>${nom(x.tipo)}</b> · 🕐 <b>${esc(hora(x.programada_para))}</b>
+      <span style="color:#C0392B;font-weight:700">${x.minutos != null && x.minutos >= 0 ? ' · en ' + x.minutos + ' min' : ' · ya es la hora'}</span>
+      <div class="muted">${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}</div>
+      <div style="margin-top:4px">${x.tiene_doctor
+        ? '👨‍⚕️ Doctor: <b>' + esc(x.doctor) + '</b>' + (x.doctor_telefono ? ' · 📞 ' + esc(x.doctor_telefono) : '')
+        : '<b style="color:#C0392B">⚠️ Aún no elegiste doctor. Elígelo en "Servicios programados".</b>'}</div>
+      <div style="margin-top:6px"><button class="btn" data-rec-ok="${x.solicitud_id}">✅ Ya avisé al doctor</button></div>
+    </div>`).join('');
+  document.querySelectorAll('[data-rec-ok]').forEach(btn => btn.onclick = async () => {
+    btn.disabled = true;
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${btn.dataset.recOk}/recordatorio-ok`);
+    if (!ok){ alert(d.error || 'No se pudo confirmar'); btn.disabled = false; return; }
+    cargarOfertas();
+  });
+}
+
 function pintarProgramados(lista){
   const ids = new Set(lista.map(x => x.solicitud_id));
   const nuevo = programadosPrevios !== null && [...ids].some(i => !programadosPrevios.has(i));
@@ -740,6 +776,7 @@ async function cargarOfertas(){
     </div>`).join('');
   $('listaOfertas').innerHTML = a + b;
   pintarProgramados(d.programados || []);
+  pintarRecordatorios(d.recordatorios || []);
   document.querySelectorAll('[data-acepta],[data-rechaza]').forEach(btn => btn.onclick = async () => {
     const acepta = btn.dataset.acepta;
     ofertasBloqueadas = true;

@@ -435,7 +435,7 @@ function controlarAlarma(data) {
   else if (al.continua && !alarmaSonando() && !alarmaCerradaPorTiempo) alarmaIniciar(al);
 }
 function silenciarNativo() { try { if (window.MadNativo && typeof window.MadNativo.silenciar === 'function') window.MadNativo.silenciar(); } catch (e) {} }
-const APP_VERSION = "2026-12-10.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
+const APP_VERSION = "2026-12-14.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
 const POLL_INTERVAL_MS = 8000;
 const UBICACION_INTERVAL_ACTIVO_MS = 10000;   // mientras está disponible: cada 10 s
 
@@ -683,6 +683,7 @@ function renderServicioActivo(servicio) {
       <div class="telefono-cliente">${servicio.contacto_telefono
         ? 'Contacto en el lugar: ' + esc(servicio.contacto_nombre || '') + ' · ' + esc(servicio.contacto_telefono)
         : esc(servicio.cliente_nombre || 'Cliente') + ' · ' + esc(servicio.cliente_telefono || '')}</div>
+      ${servicio.cliente_telefono_alterno ? `<div class="telefono-cliente">Si no contesta, 2.º celular: ${esc(servicio.cliente_telefono_alterno)}</div>` : ''}
       ${(servicio.paciente_dni || servicio.sintomas || servicio.alergias || servicio.antecedentes || servicio.copago_monto != null) ? `
       <div class="datos-clinicos">
         <b>Paciente</b>${esc(servicio.cliente_nombre || '')}${servicio.paciente_edad != null ? ' · ' + esc(servicio.paciente_edad) + ' años' : ''}${servicio.paciente_dni ? ' · DNI ' + esc(servicio.paciente_dni) : ''}

@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Encuestas de satisfacción — Sanitas MAD</title>
+<link rel="icon" type="image/x-icon" href="/assets/favicon_sanitas.ico">
+<script src="/static/mad_auth.js"></script>
+<style>
+  :root{ --navy:#003654; --teal:#00A9B7; --teal-dark:#007A87; --bg:#F4F7F9; --border:#DCE4E8; --gray:#6B7A82;
+         --ok:#2E9E5B; --warn:#E8A33D; --danger:#D64545; --star:#E0A21A; }
+  *{ box-sizing:border-box }
+  body{ margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif; background:var(--bg); color:var(--navy) }
+  header{ background:linear-gradient(135deg,var(--navy),var(--teal-dark)); color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px }
+  header h1{ margin:0; font-size:17px }
+  header a, header button{ color:#fff; background:none; border:1px solid rgba(255,255,255,.5); border-radius:6px; padding:6px 10px; cursor:pointer; text-decoration:none; font-size:13px }
+  main{ max-width:1100px; margin:0 auto; padding:14px }
+  .filtros{ display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; background:#fff; border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:12px }
+  .filtros label{ display:block; font-size:11.5px; color:var(--gray); margin-bottom:3px }
+  .filtros input, .filtros select{ padding:8px; border:1px solid var(--border); border-radius:6px; font-size:13px }
+  .filtros button{ padding:9px 14px; border:none; border-radius:6px; background:var(--teal); color:#fff; font-weight:700; cursor:pointer }
+  .filtros button.sec{ background:#fff; color:var(--navy); border:1px solid var(--border); font-weight:600 }
+  .grid{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin-bottom:12px }
+  .card{ background:#fff; border:1px solid var(--border); border-radius:10px; padding:12px 14px }
+  .card h3{ margin:0 0 8px; font-size:13px; color:var(--gray); font-weight:600; text-transform:uppercase; letter-spacing:.03em }
+  .big{ font-size:30px; font-weight:800; line-height:1.1 }
+  .big small{ font-size:13px; font-weight:600; color:var(--gray) }
+  .estr{ color:var(--star); font-size:15px; letter-spacing:1px }
+  .sub{ font-size:12px; color:var(--gray); margin-top:3px }
+  .dist{ margin-top:8px }
+  .dist div{ display:flex; align-items:center; gap:6px; font-size:11.5px; color:var(--gray); margin:2px 0 }
+  .dist i{ display:block; height:8px; border-radius:4px; background:var(--teal) }
+  .dist span.b{ width:60px; flex:none; text-align:right }
+  .dist .t{ width:30px; flex:none }
+  .dos{ display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px }
+  @media(max-width:800px){ .dos{ grid-template-columns:1fr } }
+  table{ width:100%; border-collapse:collapse; font-size:12.5px }
+  th{ text-align:left; color:var(--gray); font-weight:600; padding:5px 6px; border-bottom:1px solid var(--border); white-space:nowrap }
+  td{ padding:6px; border-bottom:1px solid var(--border) }
+  td.n, th.n{ text-align:right }
+  .nota{ display:inline-block; min-width:34px; text-align:center; border-radius:6px; padding:2px 6px; font-weight:700; color:#fff }
+  .n-alta{ background:var(--ok) } .n-media{ background:var(--warn) } .n-baja{ background:var(--danger) } .n-nd{ background:#b7c2c8 }
+  .coment{ border-top:1px solid var(--border); padding:9px 0; font-size:13px }
+  .coment:first-child{ border-top:none }
+  .coment .meta{ font-size:11.5px; color:var(--gray); margin-bottom:3px }
+  .coment.baja{ background:#fff4f2; border-radius:8px; padding:9px 10px; margin:4px 0 }
+  .chips span{ display:inline-block; font-size:11px; background:#eef3f6; border-radius:999px; padding:2px 8px; margin-right:4px; color:var(--navy) }
+  .vacio{ color:var(--gray); font-size:13px; padding:10px 0 }
+  svg text{ font-size:10px; fill:#6B7A82 }
+</style>
+</head>
+<body>
+<header>
+  <h1>⭐ Encuestas de satisfacción — Médico a domicilio / Ambulancia</h1>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span id="quien" style="font-size:12px"></span>
+    <a href="/mad/monitor">← Volver al monitor</a>
+    <button id="btnSalir">Salir</button>
+  </div>
+</header>
+<main>
+  <div class="filtros">
+    <div><label>Desde</label><input type="date" id="fDesde"></div>
+    <div><label>Hasta</label><input type="date" id="fHasta"></div>
+    <div><label>Empresa</label><select id="fEmpresa"><option value="">Todas</option></select></div>
+    <div><label>Servicio</label><select id="fTipo"><option value="">Todos</option><option value="MAD">Médico a domicilio</option><option value="AMBULANCIA">Ambulancia</option></select></div>
+    <button id="btnVer">Ver</button>
+    <button class="sec" data-r="7">7 días</button><button class="sec" data-r="30">30 días</button><button class="sec" data-r="mes">Este mes</button>
+  </div>
+
+  <div class="grid" id="kpis"></div>
+
+  <div class="dos">
+    <div class="card"><h3>Evolución diaria (nota general y del doctor)</h3><div id="grafDia"></div></div>
+    <div class="card"><h3>Distribución de la nota general</h3><div id="distGeneral" class="dist"></div></div>
+  </div>
+
+  <div class="dos">
+    <div class="card"><h3>Por empresa proveedora</h3><div id="tablaEmpresa"></div></div>
+    <div class="card"><h3>Por doctor</h3><div id="tablaDoctor"></div></div>
+  </div>
+
+  <div class="card"><h3>Comentarios y notas bajas (≤ 2 estrellas)</h3><div id="comentarios"></div></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const NOMBRES = { programacion:'Atención al solicitar / programar (Sanitas)', doctor:'Atención del doctor', gps:'Seguimiento por GPS', general:'Experiencia general' };
+const fLima = d => new Intl.DateTimeFormat('sv-SE', { timeZone:'America/Lima', year:'numeric', month:'2-digit', day:'2-digit' }).format(d);
+
+function clase(v){ return v == null ? 'n-nd' : v >= 4 ? 'n-alta' : v >= 3 ? 'n-media' : 'n-baja'; }
+function nota(v){ return `<span class="nota ${clase(v)}">${v == null ? '—' : v.toFixed(1)}</span>`; }
+function estrellas(v){ const n = v == null ? 0 : Math.round(v); return `<span class="estr">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>`; }
+
+function fijarRango(r){
+  const hoy = new Date();
+  let d = new Date(hoy);
+  if (r === 'mes') d = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+  else d.setDate(d.getDate() - (Number(r) - 1));
+  $('fDesde').value = fLima(d); $('fHasta').value = fLima(hoy);
+}
+
+function pintarKpis(r){
+  const kp = [];
+  kp.push(`<div class="card"><h3>Respuestas</h3><div class="big">${r.respuestas}</div>
+    <div class="sub">${r.finalizados} servicios finalizados · ${r.tasa_respuesta == null ? '—' : r.tasa_respuesta + '%'} respondieron</div></div>`);
+  ['general', 'programacion', 'doctor', 'gps'].forEach(k => {
+    kp.push(`<div class="card"><h3>${NOMBRES[k]}</h3>
+      <div class="big">${r.promedios[k] == null ? '—' : r.promedios[k].toFixed(2)} <small>/ 5</small></div>
+      ${estrellas(r.promedios[k])}
+      <div class="sub">${r.favorables[k] == null ? '' : r.favorables[k] + '% de 4 y 5 estrellas'}</div></div>`);
+  });
+  kp.push(`<div class="card"><h3>Con nota baja</h3><div class="big" style="color:${r.con_nota_baja ? 'var(--danger)' : 'var(--ok)'}">${r.con_nota_baja}</div>
+    <div class="sub">respuestas con alguna pregunta en 1–2 estrellas</div></div>`);
+  $('kpis').innerHTML = kp.join('');
+
+  const dist = r.distribucion.general, max = Math.max(1, ...dist);
+  $('distGeneral').innerHTML = [5, 4, 3, 2, 1].map(n =>
+    `<div><span class="t">${n} ★</span><i style="width:${Math.round(100 * dist[n - 1] / max) * 0.6}%"></i><span class="b">${dist[n - 1]}</span></div>`).join('')
+    || '<div class="vacio">Sin datos</div>';
+}
+
+function pintarDias(lista){
+  if (!lista.length){ $('grafDia').innerHTML = '<div class="vacio">Aún no hay respuestas en el rango.</div>'; return; }
+  const W = 520, H = 170, pl = 28, pr = 8, pt = 10, pb = 26;
+  const x = i => pl + (lista.length === 1 ? (W - pl - pr) / 2 : i * (W - pl - pr) / (lista.length - 1));
+  const y = v => pt + (5 - v) / 4 * (H - pt - pb);
+  const linea = (campo, color) => {
+    const pts = lista.map((d, i) => d[campo] == null ? null : [x(i), y(d[campo])]).filter(Boolean);
+    return pts.length ? `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts.map(p => p.join(',')).join(' ')}"/>` +
+      pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="${color}"/>`).join('') : '';
+  };
+  const guias = [1, 2, 3, 4, 5].map(v => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#e5ecef"/><text x="${pl - 6}" y="${y(v) + 3}" text-anchor="end">${v}</text>`).join('');
+  const paso = Math.max(1, Math.ceil(lista.length / 8));
+  const etq = lista.map((d, i) => i % paso ? '' : `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${d.fecha.slice(8, 10)}/${d.fecha.slice(5, 7)}</text>`).join('');
+  $('grafDia').innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Evolución diaria">${guias}${etq}${linea('general', '#00A9B7')}${linea('doctor', '#E8A33D')}</svg>
+    <div class="chips" style="margin-top:4px"><span style="border-left:10px solid #00A9B7">General</span><span style="border-left:10px solid #E8A33D">Doctor</span></div>`;
+}
+
+function tabla(lista, vacio){
+  if (!lista.length) return `<div class="vacio">${vacio}</div>`;
+  return `<table><tr><th>Nombre</th><th class="n">N°</th><th class="n">Atención</th><th class="n">Doctor</th><th class="n">GPS</th><th class="n">General</th></tr>` +
+    lista.map(x => `<tr><td>${esc(x.nombre)}</td><td class="n">${x.respuestas}</td><td class="n">${nota(x.programacion)}</td><td class="n">${nota(x.doctor)}</td><td class="n">${nota(x.gps)}</td><td class="n">${nota(x.general)}</td></tr>`).join('') + '</table>';
+}
+
+function pintarComentarios(lista){
+  if (!lista.length){ $('comentarios').innerHTML = '<div class="vacio">Sin comentarios ni notas bajas en el rango.</div>'; return; }
+  $('comentarios').innerHTML = lista.map(c => {
+    const baja = Math.min(c.programacion, c.doctor, c.gps, c.general) <= 2;
+    const f = c.fecha ? new Date(c.fecha).toLocaleString('es-PE', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' }) : '';
+    return `<div class="coment${baja ? ' baja' : ''}">
+      <div class="meta">#${c.solicitud_id} · ${esc(f)}${c.empresa ? ' · ' + esc(c.empresa) : ''}${c.doctor_nombre ? ' · Dr(a). ' + esc(c.doctor_nombre) : ''}${c.distrito ? ' · ' + esc(c.distrito) : ''}</div>
+      <div class="chips"><span>Atención ${c.programacion}★</span><span>Doctor ${c.doctor}★</span><span>GPS ${c.gps}★</span><span>General ${c.general}★</span></div>
+      ${c.comentario ? `<div style="margin-top:4px">${esc(c.comentario)}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+
+async function cargar(){
+  const q = new URLSearchParams({ desde:$('fDesde').value, hasta:$('fHasta').value });
+  if ($('fEmpresa').value) q.set('empresa_id', $('fEmpresa').value);
+  if ($('fTipo').value) q.set('tipo', $('fTipo').value);
+  $('btnVer').disabled = true;
+  try{
+    const r = await MadAuth.fetch('/mad/admin/encuestas?' + q.toString(), { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok){ $('kpis').innerHTML = `<div class="card">${esc(d.error || 'No se pudo cargar')}</div>`; return; }
+    pintarKpis(d.resumen);
+    pintarDias(d.por_dia);
+    $('tablaEmpresa').innerHTML = tabla(d.por_empresa, 'Sin respuestas.');
+    $('tablaDoctor').innerHTML = tabla(d.por_doctor, 'Sin respuestas.');
+    pintarComentarios(d.comentarios);
+  }catch(e){
+    $('kpis').innerHTML = '<div class="card">Sin conexión. Intenta de nuevo.</div>';
+  }finally{ $('btnVer').disabled = false; }
+}
+
+(async () => {
+  const sesion = await MadAuth.iniciar({ rol:'coordinador', titulo:'Encuestas MAD' });
+  $('quien').textContent = sesion.nombre || '';
+  $('btnSalir').onclick = () => MadAuth.cerrarSesion();
+  try{
+    const r = await MadAuth.fetch('/mad/admin/empresas');
+    const d = await r.json();
+    $('fEmpresa').innerHTML = '<option value="">Todas</option>' + (d.empresas || []).map(e => `<option value="${e.id}">${esc(e.nombre)}</option>`).join('');
+  }catch(e){}
+  fijarRango(30);
+  $('btnVer').onclick = cargar;
+  document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { fijarRango(b.dataset.r); cargar(); });
+  cargar();
+})();
+</script>
+</body>
+</html>

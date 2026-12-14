@@ -594,7 +594,7 @@ function pintarProgramados(data) {
   const lista = data.programados || [];
   if (!lista.length) { caja.style.display = "none"; caja.innerHTML = ""; return; }
   caja.innerHTML = `<b>📅 Servicios programados para ti</b>` + lista.map(x =>
-    `<div style="margin-top:4px">• ${esc(fmtProgramada(x.programada_para))} · ${x.tipo_servicio === "AMBULANCIA" ? "Ambulancia" : "Médico a domicilio"}${x.distrito ? " · " + esc(x.distrito) : ""}</div>`
+    `<div style="margin-top:4px">• ${esc(fmtProgramada(x.programada_para))} · ${x.tipo_servicio === "AMBULANCIA" ? "Ambulancia" : "Médico a domicilio"}${x.distrito ? " · " + esc(x.distrito) : ""}${x.requiere_pediatra ? " · 👶 Pediatría" : ""}</div>`
   ).join("") + `<div style="margin-top:6px;color:#4a6176;font-size:12.5px">Sigues disponible para otros servicios. Te avisaremos cuando se acerque la hora.</div>`;
   caja.style.display = "block";
 }
@@ -657,6 +657,7 @@ function renderOferta(oferta) {
     <div class="card oferta-card">
       <span class="badge-nueva">Nueva solicitud</span>
       <h2>${nombreServicio}</h2>
+      ${oferta.requiere_pediatra ? '<div class="direccion" style="font-weight:700;color:#7b3fa0">👶 Requiere médico PEDIATRA</div>' : ''}
       <div class="direccion">📍 ${esc(oferta.distrito || 'Zona no especificada')}</div>
       ${oferta.programada_para ? `<div class="direccion" style="font-weight:700;color:var(--teal-dark)">📅 Programado: ${esc(fmtProgramada(oferta.programada_para))}</div>` : ''}
       <div class="distancia">${distanciaTexto}</div>
@@ -678,6 +679,7 @@ function renderServicioActivo(servicio) {
         <span class="paso-actual">${PASO_LABEL[servicio.estado] || esc(servicio.estado)}</span>
       </div>
       <div class="direccion-cliente">${esc(servicio.direccion || 'Dirección no especificada')}</div>
+      ${servicio.requiere_pediatra ? '<div class="telefono-cliente" style="font-weight:700;color:#7b3fa0">👶 Servicio PEDIÁTRICO</div>' : ''}
       ${servicio.programada_para ? `<div class="telefono-cliente" style="font-weight:700;color:var(--teal-dark)">📅 Programado: ${esc(fmtProgramada(servicio.programada_para))}</div>` : ''}
       <div class="telefono-cliente">${esc(servicio.distrito || '')}${servicio.referencia ? ' · Ref: ' + esc(servicio.referencia) : ''}</div>
       <div class="telefono-cliente">${servicio.contacto_telefono

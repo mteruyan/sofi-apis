@@ -687,7 +687,7 @@ function pintarRecordatorios(lista){
   const hora = iso => new Date(iso).toLocaleTimeString('es-PE', { hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' });
   $('listaRecordatorios').innerHTML = lista.map(x => `
     <div style="border:1px solid #e3b4ad;background:#fff;border-radius:8px;padding:10px;margin-bottom:8px">
-      <b>${nom(x.tipo)}</b> · 🕐 <b>${esc(hora(x.programada_para))}</b>
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · 🕐 <b>${esc(hora(x.programada_para))}</b>
       <span style="color:#C0392B;font-weight:700">${x.minutos != null && x.minutos >= 0 ? ' · en ' + x.minutos + ' min' : ' · ya es la hora'}</span>
       <div class="muted">${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}</div>
       <div style="margin-top:4px">${x.tiene_doctor
@@ -717,7 +717,7 @@ function pintarProgramados(lista){
   const fh = iso => new Date(iso).toLocaleString('es-PE', { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' });
   $('listaProgramados').innerHTML = lista.map(x => `
     <div style="border:1px solid #cfd8e3;border-radius:8px;padding:10px;margin-bottom:8px">
-      <b>${nom(x.tipo)}</b> · 📅 <b>${esc(fh(x.programada_para))}</b> · ${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · 📅 <b>${esc(fh(x.programada_para))}</b> · ${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}
       <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
         <select data-prog-sel="${x.solicitud_id}" style="padding:7px;border:1px solid #ccc;border-radius:6px;min-width:200px">
           <option value="">— Elegir doctor —</option>
@@ -739,6 +739,7 @@ function pintarProgramados(lista){
     cargarOfertas();
   });
 }
+const BADGE_PED = x => (x && x.requiere_pediatra) ? ' <span style="background:#7b3fa0;color:#fff;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:700">👶 PEDIATRA</span>' : '';
 const mmss = n => `${Math.floor(n / 60)}:${p2(n % 60)}`;
 async function cargarOfertas(){
   if (ofertasBloqueadas) return;
@@ -761,14 +762,14 @@ async function cargarOfertas(){
   $('panelOfertas').style.display = ids.size ? 'block' : 'none';
   const a = d.pendientes.map(x => `
     <div style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:8px">
-      <b>${nom(x.tipo)}</b> · ${esc(x.distrito || 'Zona no especificada')}${cuando(x)}
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · ${esc(x.distrito || 'Zona no especificada')}${cuando(x)}
       <div class="muted">${x.doctor_mas_cercano_km != null ? `Tu doctor disponible más cercano está a ${x.doctor_mas_cercano_km} km · ` : ''}Responde en ${mmss(x.segundos_restantes)}</div>
       <div style="margin-top:6px"><button class="btn" data-acepta="${x.oferta_id}">✅ Aceptar</button>
       <button class="btn sec" data-rechaza="${x.oferta_id}">Rechazar</button></div>
     </div>`).join('');
   const b = d.por_asignar.map(x => `
     <div style="border:2px solid #2E9E5B;border-radius:8px;padding:10px;margin-bottom:8px">
-      <b>${nom(x.tipo)}</b> · ${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}${cuando(x)}
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · ${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}${cuando(x)}
       <div class="muted"><b>Asigna un doctor</b> — te quedan ${mmss(x.segundos_restantes)}; si no, el servicio pasa a otra empresa. Si eliges uno fuera de línea, le llega SMS y debe abrir la app y conectarse.</div>
       <div style="margin-top:6px">${x.doctores.length ? x.doctores.map(dc =>
         `<button class="btn${dc.en_linea ? '' : ' sec'}" style="margin:2px" data-asigna="${x.solicitud_id}" data-doc="${dc.id}">👨‍⚕️ ${esc(dc.nombre)}${dc.en_linea ? (dc.km != null ? ' · ' + dc.km + ' km' : '') : ' · fuera de línea'}</button>`).join('')

@@ -261,6 +261,7 @@
         <div class="muted" id="sGeoMsg" style="min-height:16px;margin-bottom:4px"></div>
         <div id="mapaServicio" style="height:220px;border-radius:8px;border:1px solid var(--border)"></div>
       </div>
+      <label style="grid-column:1/-1;font-size:13px;background:#f5eefa;border:1px solid #d9c3ea;border-radius:6px;padding:8px 10px"><input type="checkbox" id="sPediatra"> 👶 Requiere <b>médico pediatra</b> (paciente niño)</label>
       <textarea id="sSintomas" rows="2" maxlength="500" placeholder="Síntomas" required style="grid-column:1/-1;padding:9px;border:1px solid var(--border);border-radius:6px;font-family:inherit"></textarea>
       <textarea id="sAntecedentes" rows="2" maxlength="500" placeholder="Antecedentes médicos (escribe «Ninguno» si no tiene)" required style="grid-column:1/-1;padding:9px;border:1px solid var(--border);border-radius:6px;font-family:inherit"></textarea>
       <input id="sCopago" type="number" step="0.01" min="0" max="9999" placeholder="Monto del copago (S/)" required style="padding:9px;border:1px solid var(--border);border-radius:6px">
@@ -495,7 +496,7 @@ function renderSolicitudes(sols){
     return `
       <div class="sol ${s.id === seleccionId ? 'sel' : ''}" style="border-left-color:${color}" data-id="${s.id}">
         <div class="top">
-          <b>#${s.id} · ${s.tipo_servicio === 'AMBULANCIA' ? 'Ambulancia' : 'MAD'}</b>
+          <b>#${s.id} · ${s.tipo_servicio === 'AMBULANCIA' ? 'Ambulancia' : 'MAD'}${s.requiere_pediatra ? ' · <span style="background:#7b3fa0;color:#fff;border-radius:6px;padding:1px 7px;font-size:12px">👶 PEDIATRA</span>' : ''}</b>
           <span class="badge" style="background:${color}">${TEXTO_SOL[s.estado] || esc(s.estado)}</span>
         </div>
         <div>${esc(s.direccion || 'Sin dirección')} — <b>${esc(s.distrito || '')}</b></div>
@@ -1281,6 +1282,7 @@ function abrirEditarServicio(s){
   set('sTipo', s.tipo_servicio); set('sDni', s.paciente_dni); set('sNombre', s.cliente_nombre); set('sEdad', s.paciente_edad);
   set('sCelular', String(s.cliente_telefono || '').replace(/^51/, ''));
   set('sCelular2', String(s.cliente_telefono_alterno || '').replace(/^51/, ''));
+  document.getElementById('sPediatra').checked = !!s.requiere_pediatra;
   set('sDireccion', s.direccion); set('sDistrito', s.distrito); set('sReferencia', s.referencia);
   set('sSintomas', s.sintomas); set('sAntecedentes', s.antecedentes); set('sAlergias', s.alergias);
   set('sCopago', s.copago_monto); set('sFormaPago', s.forma_pago);
@@ -1523,7 +1525,7 @@ document.getElementById('formServicio').onsubmit = async (e) => {
   try {
     const cuerpo = {
         tipo_servicio: v('sTipo'), paciente_dni: v('sDni'), paciente_nombre: v('sNombre'),
-        paciente_edad: v('sEdad'), paciente_celular: v('sCelular'), paciente_celular2: v('sCelular2'),
+        paciente_edad: v('sEdad'), paciente_celular: v('sCelular'), paciente_celular2: v('sCelular2'), requiere_pediatra: document.getElementById('sPediatra').checked,
         direccion: v('sDireccion'), distrito: v('sDistrito'), referencia: v('sReferencia'),
         lat: coordsSrv.lat, lng: coordsSrv.lng,
         sintomas: v('sSintomas'), antecedentes: v('sAntecedentes'), alergias: v('sAlergias'), copago_monto: v('sCopago'), forma_pago: v('sFormaPago'),

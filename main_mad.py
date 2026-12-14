@@ -898,10 +898,11 @@ def crear_solicitud(telefono, lat, lng, tipo_servicio, destino_clinica_id=None,
                                      destino_clinica_id, programada_para, contacto_nombre,
                                      contacto_telefono, estado,
                                      paciente_dni, paciente_edad, sintomas, antecedentes, alergias,
-                                     canal, creado_por_usuario_id, copago_monto, forma_pago, cliente_telefono_alterno)
+                                     canal, creado_por_usuario_id, copago_monto, forma_pago, cliente_telefono_alterno,
+                                     requiere_pediatra)
             VALUES (%s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
                     %s, %s, %s, %s, %s, %s, %s, %s,
-                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id, tracking_token
         """, (telefono, cliente_nombre, tipo_servicio, lng, lat,
               direccion, distrito, referencia, destino_clinica_id,
@@ -909,7 +910,8 @@ def crear_solicitud(telefono, lat, lng, tipo_servicio, destino_clinica_id=None,
               extra.get("paciente_dni"), extra.get("paciente_edad"), extra.get("sintomas"),
               extra.get("antecedentes"), extra.get("alergias"),
               extra.get("canal") or "webchat", extra.get("creado_por_usuario_id"),
-              extra.get("copago_monto"), extra.get("forma_pago"), extra.get("telefono_alterno")))
+              extra.get("copago_monto"), extra.get("forma_pago"), extra.get("telefono_alterno"),
+              bool(extra.get("requiere_pediatra"))))
         solicitud_id, tracking_token = cur.fetchone()
         if extra.get("creado_por_usuario_id"):
             _mad_audit(cur, extra["creado_por_usuario_id"], "servicio_crear", f"solicitud:{solicitud_id}",
@@ -1036,6 +1038,7 @@ def handle_mad_admin_crear_solicitud(request):
     cel2, e2 = _celular_alterno(data, cel)
     if e2:
         return _err(e2)
+    pediatra = data.get("requiere_pediatra") in (True, 1, "1", "true", "on")
 
     direccion  = _txt("direccion", 200)
     distrito   = _txt("distrito", 80).upper()
@@ -1086,7 +1089,8 @@ def handle_mad_admin_crear_solicitud(request):
     extra = {"copago_monto": copago, "forma_pago": forma_pago,
              "paciente_dni": dni, "paciente_edad": edad, "sintomas": sintomas,
              "antecedentes": antecedentes, "alergias": alergias,
-             "canal": "callcenter", "creado_por_usuario_id": s["id"], "telefono_alterno": cel2}
+             "canal": "callcenter", "creado_por_usuario_id": s["id"], "telefono_alterno": cel2,
+             "requiere_pediatra": pediatra}
     try:
         resultado = crear_solicitud(cel, lat, lng, tipo_servicio, None, direccion, distrito, referencia,
                                     nombre, programada_para, None, None,
@@ -2971,7 +2975,7 @@ def handle_estado_actual_proveedor(request, proveedor_id):
         cur.execute("""
             SELECT o.id, o.oferta_token, s.tipo_servicio, s.origen_distrito,
                    ST_Distance(pe.ubicacion, s.origen) AS distancia_metros, s.programada_para,
-                   EXTRACT(EPOCH FROM (NOW() - pe.actualizado_en)) / 60.0
+                   EXTRACT(EPOCH FROM (NOW() - pe.actualizado_en)) / 60.0, COALESCE(s.requiere_pediatra, FALSE)
             FROM solicitudes_ofertas o
             JOIN solicitudes s ON s.id = o.solicitud_id
             JOIN proveedores_estado pe ON pe.proveedor_id = o.proveedor_id
@@ -2981,11 +2985,12 @@ def handle_estado_actual_proveedor(request, proveedor_id):
         row_oferta = cur.fetchone()
         oferta_pendiente = None
         if row_oferta:
-            oferta_id, oferta_token, tipo_servicio, distrito, distancia, programada_para, ubic_min = row_oferta
+            oferta_id, oferta_token, tipo_servicio, distrito, distancia, programada_para, ubic_min, ped_of = row_oferta
             oferta_pendiente = {
                 "oferta_id": oferta_id,
                 "oferta_token": str(oferta_token),
                 "tipo_servicio": tipo_servicio,
+                "requiere_pediatra": bool(ped_of),
                 "distrito": distrito,
                 "distancia_metros": float(distancia) if distancia is not None else None,
                 "programada_para": programada_para.isoformat() if programada_para else None,
@@ -2999,7 +3004,7 @@ def handle_estado_actual_proveedor(request, proveedor_id):
                    ST_Y(origen::geometry) AS lat, ST_X(origen::geometry) AS lng,
                    programada_para, contacto_nombre, contacto_telefono,
                    paciente_dni, paciente_edad, sintomas, antecedentes, alergias,
-                   copago_monto, forma_pago, cliente_telefono_alterno
+                   copago_monto, forma_pago, cliente_telefono_alterno, COALESCE(requiere_pediatra, FALSE)
             FROM solicitudes
             WHERE proveedor_id = %s AND estado IN ('asignado', 'en_camino', 'llego', 'en_atencion')
             ORDER BY asignado_en DESC LIMIT 1
@@ -3009,10 +3014,11 @@ def handle_estado_actual_proveedor(request, proveedor_id):
         if row_servicio:
             (sol_id, tipo_servicio, estado, tel, nombre_cliente, direccion, distrito, referencia,
              lat, lng, programada_para, contacto_nombre, contacto_telefono,
-             p_dni, p_edad, p_sintomas, p_antec, p_alergias, p_copago, p_forma, tel_alterno) = row_servicio
+             p_dni, p_edad, p_sintomas, p_antec, p_alergias, p_copago, p_forma, tel_alterno, ped_sa) = row_servicio
             servicio_activo = {
                 "solicitud_id": sol_id, "tipo_servicio": tipo_servicio, "estado": estado,
-                "cliente_telefono": tel, "cliente_telefono_alterno": tel_alterno, "cliente_nombre": nombre_cliente,
+                "cliente_telefono": tel, "cliente_telefono_alterno": tel_alterno, "requiere_pediatra": bool(ped_sa),
+                "cliente_nombre": nombre_cliente,
                 "direccion": direccion, "distrito": distrito, "referencia": referencia,
                 "origen_lat": lat, "origen_lng": lng,
                 "programada_para": programada_para.isoformat() if programada_para else None,
@@ -3026,13 +3032,14 @@ def handle_estado_actual_proveedor(request, proveedor_id):
 
         # Servicios programados que la empresa le reservó (informativo: no lo bloquean hasta que empiece la búsqueda)
         cur.execute("""
-            SELECT s.id, s.tipo_servicio, s.programada_para, s.origen_distrito
+            SELECT s.id, s.tipo_servicio, s.programada_para, s.origen_distrito, COALESCE(s.requiere_pediatra, FALSE)
             FROM solicitudes s
             WHERE s.estado = 'programada' AND s.proveedor_reservado_id = %s
             ORDER BY s.programada_para LIMIT 10
         """, (proveedor_id,))
         programados = [{"solicitud_id": r[0], "tipo_servicio": r[1],
-                        "programada_para": r[2].isoformat() if r[2] else None, "distrito": r[3]}
+                        "programada_para": r[2].isoformat() if r[2] else None, "distrito": r[3],
+                        "requiere_pediatra": bool(r[4])}
                        for r in cur.fetchall()]
     finally:
         cur.close(); conn.close()
@@ -4557,6 +4564,7 @@ def handle_mad_admin_editar_programada(request, solicitud_id):
     cel2, e2 = _celular_alterno(data, cel)
     if e2:
         return _err(e2)
+    pediatra = data.get("requiere_pediatra") in (True, 1, "1", "true", "on")
     direccion = _txt("direccion", 200)
     distrito = _txt("distrito", 80).upper()
     referencia = _txt("referencia", 200) or None
@@ -4604,13 +4612,14 @@ def handle_mad_admin_editar_programada(request, solicitud_id):
     try:
         cur.execute("""
             SELECT estado, cliente_telefono, programada_para, origen_direccion_texto, origen_distrito, tracking_token,
-                   ST_Y(origen::geometry), ST_X(origen::geometry), paciente_dni, empresa_reservada_id
+                   ST_Y(origen::geometry), ST_X(origen::geometry), paciente_dni, empresa_reservada_id,
+                   COALESCE(requiere_pediatra, FALSE)
             FROM solicitudes WHERE id = %s FOR UPDATE
         """, (sid,))
         r = cur.fetchone()
         if not r:
             return _err("Solicitud no encontrada", 404)
-        estado, tel_ant, prog_ant, dir_ant, dist_ant, token, lat_ant, lng_ant, dni_ant, emp_ant = r
+        estado, tel_ant, prog_ant, dir_ant, dist_ant, token, lat_ant, lng_ant, dni_ant, emp_ant, ped_ant = r
         if estado != "programada":
             return _err("Solo se puede editar un servicio programado que aún no empezó su búsqueda de doctor", 409)
 
@@ -4636,14 +4645,15 @@ def handle_mad_admin_editar_programada(request, solicitud_id):
                 origen = ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography,
                 origen_direccion_texto = %s, origen_distrito = %s, origen_referencia = %s,
                 sintomas = %s, antecedentes = %s, alergias = %s, copago_monto = %s, forma_pago = %s,
-                programada_para = %s,
+                programada_para = %s, requiere_pediatra = %s,
                 alerta_cobertura_nivel = CASE WHEN %s THEN 0 ELSE alerta_cobertura_nivel END
             WHERE id = %s
         """, (nombre, cel, cel2, dni, edad, lng, lat, direccion, distrito, referencia, sintomas, antecedentes, alergias,
-              copago, forma_pago, nueva_prog, cambia_hora, sid))
+              copago, forma_pago, nueva_prog, pediatra, cambia_hora, sid))
         _mad_audit(cur, s["id"], "programado_editar", f"solicitud:{sid}",
                    {"hora_anterior": prog_ant.isoformat() if prog_ant else None, "hora_nueva": nueva_prog.isoformat(),
-                    "cambia_hora": cambia_hora, "cambia_lugar": cambia_lugar})
+                    "cambia_hora": cambia_hora, "cambia_lugar": cambia_lugar,
+                    "pediatra": pediatra, "pediatra_antes": ped_ant})
         conn.commit()
     finally:
         cur.close(); conn.close()
@@ -4655,7 +4665,7 @@ def handle_mad_admin_editar_programada(request, solicitud_id):
             resultado["aviso"] = f"Servicio actualizado, pero no se pudo cambiar la empresa: {rr['error']}"
         elif cambia_hora or cambia_lugar:
             pass                              # la nueva empresa ya recibió el aviso con la hora vigente
-    elif cambia_hora or cambia_lugar:
+    elif cambia_hora or cambia_lugar or pediatra != ped_ant:
         try:
             _avisar_cambio_reserva(sid)
         except Exception as e:
@@ -4852,7 +4862,7 @@ def handle_mad_monitor_datos(request):
                       AND pe3.actualizado_en > NOW() - INTERVAL '{MAD_COBERTURA_SENAL_MIN} minutes'
                       AND ST_DWithin(pe3.ubicacion, s.origen, {RADIO_MAXIMO_METROS})) AS conectados_cerca,
                    COALESCE(s.busqueda_desde, s.creado_en) AS busqueda_desde,
-                   s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre, s.cliente_telefono_alterno
+                   s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre, s.cliente_telefono_alterno, COALESCE(s.requiere_pediatra, FALSE)
             FROM solicitudes s
             LEFT JOIN proveedores p ON p.id = s.proveedor_id
             LEFT JOIN mad_empresas em ON em.id = p.empresa_id
@@ -4893,7 +4903,7 @@ def handle_mad_monitor_datos(request):
                 "copago_monto": float(r[31]) if r[31] is not None else None, "forma_pago": r[32],
                 "empresa_reservada_id": r[35], "empresa_reservada": r[36],
                 "proveedor_reservado_id": r[37], "proveedor_reservado": r[38],
-                "cliente_telefono_alterno": r[39],
+                "cliente_telefono_alterno": r[39], "requiere_pediatra": bool(r[40]),
             })
 
         cur.execute("""
@@ -5212,7 +5222,8 @@ def handle_mad_empresa_ofertas(request):
                    EXTRACT(EPOCH FROM (o.ofrecido_en + make_interval(secs => %s) - NOW()))::int,
                    (SELECT MIN(ST_Distance(pe.ubicacion, s.origen::geography)) FROM proveedores p
                       JOIN proveedores_estado pe ON pe.proveedor_id = p.id
-                     WHERE p.empresa_id = %s AND pe.estado = 'disponible' AND pe.ubicacion IS NOT NULL)
+                     WHERE p.empresa_id = %s AND pe.estado = 'disponible' AND pe.ubicacion IS NOT NULL),
+                   COALESCE(s.requiere_pediatra, FALSE)
             FROM solicitudes_ofertas_empresa o JOIN solicitudes s ON s.id = o.solicitud_id
             WHERE o.empresa_id = %s AND o.estado = 'pendiente' AND s.estado = 'buscando_proveedor'
             ORDER BY o.ofrecido_en
@@ -5220,14 +5231,16 @@ def handle_mad_empresa_ofertas(request):
         pendientes = [{"oferta_id": r[0], "solicitud_id": r[1], "tipo": r[2], "distrito": r[3],
                        "programada_para": r[4].isoformat() if r[4] else None,
                        "segundos_restantes": max(0, r[5] or 0),
-                       "doctor_mas_cercano_km": round(r[6] / 1000, 1) if r[6] is not None else None}
+                       "doctor_mas_cercano_km": round(r[6] / 1000, 1) if r[6] is not None else None,
+                       "requiere_pediatra": bool(r[7])}
                       for r in cur.fetchall()]
 
         # Aceptadas por la empresa, a la espera de asignar doctor: ya ve dirección y referencia (no datos clínicos)
         cur.execute("""
             SELECT s.id, s.tipo_servicio, s.origen_direccion_texto, s.origen_distrito, s.origen_referencia,
                    s.programada_para,
-                   EXTRACT(EPOCH FROM (s.empresa_aceptada_en + make_interval(mins => %s) - NOW()))::int
+                   EXTRACT(EPOCH FROM (s.empresa_aceptada_en + make_interval(mins => %s) - NOW()))::int,
+                   COALESCE(s.requiere_pediatra, FALSE)
             FROM solicitudes s
             WHERE s.empresa_id = %s AND s.estado = 'buscando_proveedor' AND s.empresa_aceptada_en IS NOT NULL
             ORDER BY s.empresa_aceptada_en
@@ -5248,12 +5261,13 @@ def handle_mad_empresa_ofertas(request):
                     for d in cur.fetchall()]
             por_asignar.append({"solicitud_id": r[0], "tipo": r[1], "direccion": r[2], "distrito": r[3],
                                 "referencia": r[4], "programada_para": r[5].isoformat() if r[5] else None,
-                                "segundos_restantes": max(0, r[6] or 0), "doctores": docs})
+                                "segundos_restantes": max(0, r[6] or 0), "doctores": docs,
+                                "requiere_pediatra": bool(r[7])})
 
         # Programados que el monitor reservó para esta empresa (aún no empieza la búsqueda): puede elegir doctor desde ya
         cur.execute("""
             SELECT s.id, s.tipo_servicio, s.programada_para, s.origen_direccion_texto, s.origen_distrito, s.origen_referencia,
-                   s.proveedor_reservado_id, pr.nombre
+                   s.proveedor_reservado_id, pr.nombre, COALESCE(s.requiere_pediatra, FALSE)
             FROM solicitudes s LEFT JOIN proveedores pr ON pr.id = s.proveedor_reservado_id
             WHERE s.estado = 'programada' AND s.empresa_reservada_id = %s
             ORDER BY s.programada_para
@@ -5273,7 +5287,7 @@ def handle_mad_empresa_ofertas(request):
                 programados.append({
                     "solicitud_id": r[0], "tipo": r[1], "programada_para": r[2].isoformat() if r[2] else None,
                     "direccion": r[3], "distrito": r[4], "referencia": r[5],
-                    "proveedor_reservado_id": r[6], "proveedor_reservado": r[7],
+                    "proveedor_reservado_id": r[6], "proveedor_reservado": r[7], "requiere_pediatra": bool(r[8]),
                     "doctores": [{"id": d[0], "nombre": d[1], "en_linea": d[3] == "disponible"}
                                  for d in docs_emp if d[2] in (r[1], "AMBOS")],
                 })
@@ -5283,7 +5297,8 @@ def handle_mad_empresa_ofertas(request):
         try:
             cur.execute("""
                 SELECT s.id, s.tipo_servicio, s.programada_para, s.origen_direccion_texto, s.origen_distrito, s.origen_referencia,
-                       s.estado, COALESCE(pa.nombre, pr.nombre), pa.telefono, pr.telefono
+                       s.estado, COALESCE(pa.nombre, pr.nombre), pa.telefono, pr.telefono,
+                       COALESCE(s.requiere_pediatra, FALSE)
                 FROM solicitudes s
                 LEFT JOIN proveedores pa ON pa.id = s.proveedor_id
                 LEFT JOIN proveedores pr ON pr.id = s.proveedor_reservado_id
@@ -5302,6 +5317,7 @@ def handle_mad_empresa_ofertas(request):
                     "minutos": int((r[2] - ahora_r).total_seconds() // 60) if r[2] else None,
                     "direccion": r[3], "distrito": r[4], "referencia": r[5],
                     "doctor": r[7], "doctor_telefono": r[8] or r[9], "tiene_doctor": bool(r[7]),
+                    "requiere_pediatra": bool(r[10]),
                 })
         except Exception as e:
             conn.rollback()

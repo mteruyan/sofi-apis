@@ -427,6 +427,8 @@ function pintarServicios(docs){
   const lista = docs.filter(x => x.servicio);
   $('panelServicios').style.display = lista.length ? 'block' : 'none';
   if (serviciosBloqueado) return;
+  const ae = document.activeElement;
+  if (ae && ae.closest && ae.closest('#listaServicios') && ae.tagName === 'SELECT') return;   // no pisar el desplegable mientras elige
   $('listaServicios').innerHTML = lista.map(x => {
     const v = VISUAL[x.servicio.estado] || VISUAL.ocupado, sig = SIGUIENTE[x.servicio.estado];
     return `<div class="serv" style="--c:${v[1]}">
@@ -436,8 +438,31 @@ function pintarServicios(docs){
         <button style="background:#fff;color:var(--navy);border:1px solid var(--border)" data-vconv="${x.servicio.id}">💬 Conversación</button>
         ${sig ? `<button data-sid="${x.servicio.id}" data-nuevo="${sig[0]}" data-doc="${esc(x.nombre)}" data-txt="${sig[1]}">${sig[1]}</button>` : ''}
       </div>
+      ${['asignado', 'en_camino'].includes(x.servicio.estado) ? (() => {
+        const libres = docs.filter(d => !d.servicio && d.id !== x.id && ['disponible', 'desconectado'].includes(d.estado)
+          && (d.tipo_servicio === x.servicio.tipo || d.tipo_servicio === 'AMBOS'));
+        return libres.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;width:100%">
+          <select data-rsel="${x.servicio.id}" style="padding:7px;border:1px solid var(--border);border-radius:6px;min-width:180px">
+            <option value="">Reasignar a otro doctor…</option>
+            ${libres.map(d => `<option value="${d.id}">${esc(d.nombre)}${d.estado === 'disponible' ? ' · en línea' : ' · desconectado'}</option>`).join('')}
+          </select>
+          <button data-reasignar="${x.servicio.id}" data-doc="${esc(x.nombre)}">🔁 Reasignar</button></div>`
+          : '<div class="muted" style="margin-top:6px;width:100%">No hay otro doctor libre para reasignar.</div>';
+      })() : ''}
     </div>`;
   }).join('');
+  $('listaServicios').querySelectorAll('[data-reasignar]').forEach(b => b.onclick = async () => {
+    const sid = b.dataset.reasignar, sel = document.querySelector(`[data-rsel="${sid}"]`);
+    const nuevo = Number(sel && sel.value || 0);
+    if (!nuevo){ alert('Elige el doctor al que se reasigna.'); return; }
+    const nombreNuevo = sel.options[sel.selectedIndex].text.split(' · ')[0];
+    if (!confirm(`¿Reasignar el servicio #${sid} de ${b.dataset.doc} a ${nombreNuevo}?\nSe avisa a ambos doctores y al paciente.`)) return;
+    serviciosBloqueado = true; b.disabled = true; setMsg('');
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${sid}/reasignar`, { proveedor_id: nuevo });
+    serviciosBloqueado = false;
+    if (!ok) setMsg(d.error || 'No se pudo reasignar el servicio');
+    cargarMapa(); cargar();
+  });
   $('listaServicios').querySelectorAll('[data-vconv]').forEach(b => b.onclick = () => verConversacion(Number(b.dataset.vconv)));
   $('listaServicios').querySelectorAll('[data-sid]').forEach(b => b.onclick = async () => {
     const quehace = b.dataset.txt.replace(/^\S+\s/, '');

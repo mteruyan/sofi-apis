@@ -47,10 +47,11 @@
     display:flex; align-items:center; justify-content:center; box-shadow:0 2px 6px rgba(0,0,0,.35);
   }
   .pin-prov{
-    width:30px; height:30px; border-radius:50%; border:3px solid var(--c); background:#fff; color:var(--c);
+    width:30px; height:30px; border-radius:50%; border:4px solid var(--c); background:var(--e, #fff); color:#fff;
     font-weight:700; font-size:11px; display:flex; align-items:center; justify-content:center;
-    box-shadow:0 2px 6px rgba(0,0,0,.3);
+    box-shadow:0 0 0 2px #fff, 0 2px 6px rgba(0,0,0,.4); text-shadow:0 1px 2px rgba(0,0,0,.45);
   }
+  .pt-emp{ display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:4px; vertical-align:-1px; }
   .leyenda{ background:#fff; padding:8px 10px; border-radius:8px; font-size:11.5px; line-height:1.7;
     box-shadow:0 1px 6px rgba(0,0,0,.25); }
   .leyenda i{ display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
@@ -390,6 +391,12 @@ const TEXTO_SOL = {
   buscando_proveedor:'Buscando', asignado:'Asignado', en_camino:'En camino',
   llego:'Llegó', en_atencion:'En atención', sin_cobertura:'Sin cobertura', programada:'Programado'
 };
+const PALETA_EMP = ['#d6336c', '#0b7285', '#e67700', '#5f3dc4', '#2b8a3e', '#1971c2', '#a61e4d', '#862e9c', '#495057', '#c92a2a', '#087f5b', '#5c940d'];
+const colorEmpresa = p => {
+  if (p.empresa_id == null) return '#6B7A82';
+  const ids = [...new Set(datos.proveedores.map(x => x.empresa_id).filter(x => x != null))].sort((a, b) => a - b);
+  return PALETA_EMP[ids.indexOf(p.empresa_id) % PALETA_EMP.length];
+};
 const COLOR_PROV = { disponible:'#2E9E5B', en_oferta:'#E8A33D', ocupado:'#2d6cdf', desconectado:'#9aa5ab' };
 const ESTADOS_LIBERABLES = ['asignado', 'en_camino', 'llego'];
 const ESTADOS_CANCELABLES = ['programada', 'buscando_proveedor', 'sin_cobertura', 'asignado', 'en_camino', 'llego'];   // 'en_atencion' no: el doctor debe finalizar
@@ -502,6 +509,7 @@ function renderSolicitudes(sols){
         <div>${esc(s.direccion || 'Sin dirección')} — <b>${esc(s.distrito || '')}</b></div>
         ${s.referencia ? `<div class="muted">Ref: ${esc(s.referencia)}</div>` : ''}
         ${s.programada_para ? `<div class="muted"><b>📅 ${esc(fmtProgramada(s.programada_para))}</b></div>` : ''}
+        <div class="muted">🗂️ ${s.canal === 'callcenter' ? 'Registrado por <b>' + esc(s.registrado_por || 'call center') + '</b>' : 'Solicitado por el cliente (' + esc(s.canal || 'webchat') + ')'}${s.creado_en ? ' · ' + esc(fmtProgramada(s.creado_en)) : ''}</div>
         ${s.contacto_telefono ? `<div class="muted">Contacto en el lugar: ${esc(s.contacto_nombre || '')} · ${esc(s.contacto_telefono)}</div>` : ''}
         ${s.reprogramaciones ? `<div class="muted">🔁 Reprogramado ${s.reprogramaciones} ${s.reprogramaciones === 1 ? 'vez' : 'veces'}</div>` : ''}
         <div class="muted">${esc(s.cliente_nombre || 'Cliente')} · ${esc(s.cliente_telefono || '')}${s.cliente_telefono_alterno ? ' / ' + esc(s.cliente_telefono_alterno) : ''} · ${demora ? `<b style="color:var(--danger)">⏱ ${esperaBusq} min buscando</b>` : (espera ?? '?') + ' min'}${s.canal === 'callcenter' ? ' · 📞 Call center' : ''}</div>
@@ -591,6 +599,7 @@ function renderProveedores(provs){
       <div class="prov" data-pid="${p.id}">
         <div>
           <b>${esc(p.nombre)}</b> <span class="badge" style="background:${color}">${esc(p.estado)}</span><br>
+          <span class="muted"><span class="pt-emp" style="background:${colorEmpresa(p)}"></span><b>${esc(p.empresa || 'Sin empresa')}</b></span><br>
           <span class="muted">${p.km != null ? p.km.toFixed(1) + ' km · ' : ''}señal hace ${m ?? '?'} min</span>
           ${insigniaLib(p)}
         </div>
@@ -645,7 +654,7 @@ function pinProveedor(p){
   const sin = sinSenal(p);
   const c = sin ? '#9aa5ab' : (COLOR_PROV[p.estado] || '#9aa5ab');
   return L.divIcon({ className:'', iconSize:[30, 30], iconAnchor:[15, 15],
-    html:`<div class="pin-prov" style="--c:${c};${sin ? 'border-style:dashed' : ''}">${esc(iniciales(p.nombre))}</div>` });
+    html:`<div class="pin-prov" style="--c:${c};--e:${colorEmpresa(p)};${sin ? 'border-style:dashed' : ''}">${esc(iniciales(p.nombre))}</div>` });
 }
 
 function puntosMapa(){
@@ -657,6 +666,7 @@ function puntosMapa(){
 
 function renderMapa(sols, provs){
   capaSol.clearLayers(); capaProv.clearLayers();
+  pintarLeyendaEmpresas(provs);
 
   sols.forEach(s => {
     if (s.lat == null) return;
@@ -672,7 +682,7 @@ function renderMapa(sols, provs){
     const selSol = datos.solicitudes.find(x => x.id === seleccionId);
     const aSol = selSol && selSol.lat != null ? ` · ${distKm(selSol, p).toFixed(1)} km del #${selSol.id}` : '';
     L.marker([p.lat, p.lng], { icon: pinProveedor(p) })
-      .bindTooltip(`${esc(p.nombre)} · ${esc(p.estado)} · señal hace ${m ?? '?'} min${aSol}`)
+      .bindTooltip(`${esc(p.nombre)} · ${esc(p.empresa || 'Sin empresa')} · ${esc(p.estado)} · señal hace ${m ?? '?'} min${aSol}`)
       .on('click', (ev) => { if (medir.activo) medir.agregar(ev.latlng); })
       .addTo(capaProv);
   });
@@ -698,13 +708,25 @@ leyenda.onAdd = () => {
     <i style="background:#E8A33D"></i>Buscando <i style="background:#2d6cdf"></i>En curso
     <i style="background:#007A87"></i>Atendiendo <i style="background:#6f42c1"></i>Programado
     <i style="background:#D64545"></i>Sin cobertura<br>
-    <b>Doctores</b> (círculo blanco con iniciales)<br>
+    <b>Doctores</b> (relleno = empresa, borde = estado)<br>
     <i class="hueco" style="border-color:#2E9E5B"></i>Disponible <i class="hueco" style="border-color:#2d6cdf"></i>Ocupado
     <i class="hueco" style="border-color:#E8A33D"></i>En oferta <i class="hueco" style="border-color:#9aa5ab"></i>Señal antigua (&gt;5 min)<br>
     <b>Distancias</b>: en línea recta. La barra de escala (abajo a la derecha) muestra cuántos km equivale al mapa. Para medir: botón 📏 del mapa.`;
   return d;
 };
 leyenda.addTo(map);
+const leyEmp = L.control({ position:'topright' });
+leyEmp.onAdd = () => { const d = L.DomUtil.create('div', 'leyenda'); d.id = 'leyEmpresas'; d.style.display = 'none'; return d; };
+leyEmp.addTo(map);
+function pintarLeyendaEmpresas(provs){
+  const el = document.getElementById('leyEmpresas');
+  if (!el) return;
+  const vistas = new Map();
+  provs.forEach(p => { if (p.empresa_id != null && !vistas.has(p.empresa_id)) vistas.set(p.empresa_id, p); });
+  el.style.display = vistas.size ? 'block' : 'none';
+  el.innerHTML = '<b>Empresas</b><br>' + [...vistas.values()].sort((a, b) => String(a.empresa).localeCompare(String(b.empresa)))
+    .map(p => `<span class="pt-emp" style="background:${colorEmpresa(p)}"></span>${esc(p.empresa || '')}`).join('<br>');
+}
 
 /* Escala en km */
 L.control.scale({ metric:true, imperial:false, position:'bottomright', maxWidth:140 }).addTo(map);

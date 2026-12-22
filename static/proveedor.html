@@ -115,6 +115,10 @@
   .btn-rechazar{ background:#fff; color:var(--rojo); border:1.5px solid #f0c2bb; }
   .btn-aceptar{ background:var(--verde); color:#fff; }
   .btn-rechazar:active, .btn-aceptar:active{ transform:scale(.97); }
+  .btn-silenciar{ width:100%; margin-top:10px; padding:14px; font-size:17px; font-weight:700; border-radius:12px;
+    background:#fff; color:#444; border:2px solid #b8c2c8; cursor:pointer; }
+  .btn-silenciar:active{ transform:scale(.97); }
+  .btn-silenciar[disabled]{ opacity:.6; }
   .btn-rechazar:disabled, .btn-aceptar:disabled{ opacity:.5; cursor:not-allowed; }
 
   /* ---------- tarjeta de servicio activo ---------- */
@@ -425,17 +429,28 @@ function alarmaIniciar(cfg, segundos){
   setTimeout(_avisoSonido, 300);
 }
 let alarmaClave = null;      // oferta o servicio por el que está sonando la alarma
+let alarmaSilenciadaClave = null;   // el doctor la silenció a mano: no vuelve a sonar por esta misma oferta o servicio
 function controlarAlarma(data) {
   if (window.MadNativo) return;                       // en la app Android suena la alarma nativa
   const al = data.alarma || { activa: true, volumen: 8, sirena: true, continua: true };
   const clave = data.oferta_pendiente ? 'o' + data.oferta_pendiente.oferta_id
               : (data.servicio_activo && data.servicio_activo.estado === 'asignado' ? 's' + data.servicio_activo.solicitud_id : null);
   if (!al.activa || !clave) { alarmaDetener(); alarmaClave = null; return; }   // respondió o venció: se corta
-  if (clave !== alarmaClave) { alarmaClave = clave; alarmaIniciar(al); }
-  else if (al.continua && !alarmaSonando() && !alarmaCerradaPorTiempo) alarmaIniciar(al);
+  if (clave !== alarmaClave) { alarmaClave = clave; if (clave !== alarmaSilenciadaClave) alarmaIniciar(al); }
+  else if (al.continua && !alarmaSonando() && !alarmaCerradaPorTiempo && clave !== alarmaSilenciadaClave) alarmaIniciar(al);
 }
+/** Botón "Silenciar": corta la sirena sin aceptar, rechazar ni cambiar el estado del servicio. */
+function silenciarManual(btn) {
+  alarmaSilenciadaClave = alarmaClave;
+  alarmaDetener(); silenciarNativo();
+  if (btn) { btn.textContent = "🔇 Alarma silenciada"; btn.disabled = true; }
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target.closest && ev.target.closest("[data-silenciar]");
+  if (b) silenciarManual(b);
+});
 function silenciarNativo() { try { if (window.MadNativo && typeof window.MadNativo.silenciar === 'function') window.MadNativo.silenciar(); } catch (e) {} }
-const APP_VERSION = "2026-12-14.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
+const APP_VERSION = "2026-12-22.1";          // debe coincidir con MAD_APP_VERSION de main_mad.py
 const POLL_INTERVAL_MS = 8000;
 const UBICACION_INTERVAL_ACTIVO_MS = 10000;   // mientras está disponible: cada 10 s
 
@@ -665,6 +680,7 @@ function renderOferta(oferta) {
         <button class="btn-rechazar" id="btnRechazarOferta">Rechazar</button>
         <button class="btn-aceptar" id="btnAceptarOferta">Aceptar</button>
       </div>
+      <button class="btn-silenciar" data-silenciar>🔇 Silenciar alarma</button>
     </div>`;
 }
 
@@ -678,6 +694,7 @@ function renderServicioActivo(servicio) {
         <span class="tipo-badge">${nombreServicio}</span>
         <span class="paso-actual">${PASO_LABEL[servicio.estado] || esc(servicio.estado)}</span>
       </div>
+      ${servicio.estado === "asignado" ? '<button class="btn-silenciar" data-silenciar style="margin:0 0 10px">🔇 Silenciar alarma</button>' : ''}
       <div class="direccion-cliente">${esc(servicio.direccion || 'Dirección no especificada')}</div>
       ${servicio.requiere_pediatra ? '<div class="telefono-cliente" style="font-weight:700;color:#7b3fa0">👶 Servicio PEDIÁTRICO</div>' : ''}
       ${servicio.programada_para ? `<div class="telefono-cliente" style="font-weight:700;color:var(--teal-dark)">📅 Programado: ${esc(fmtProgramada(servicio.programada_para))}</div>` : ''}

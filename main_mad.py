@@ -74,7 +74,7 @@ RADIO_MAXIMO_METROS = 40000     # radios de búsqueda: 5, 12.5, 20, 27.5, 35 y 4
 ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS = 45   # menor que el intervalo del scheduler (60 s)
 MAD_ALERTA_CELULARES = [c.strip() for c in os.environ.get("MAD_ALERTA_CELULARES", "").split(",") if c.strip()]
 # Cambiar este valor (y APP_VERSION en proveedor.html) cada vez que se publique una versión nueva del panel
-MAD_APP_VERSION = "2026-12-14.1"
+MAD_APP_VERSION = "2026-12-22.1"
 # Ubicación vieja tolerada: un doctor "disponible" recibe ofertas según su ÚLTIMA posición conocida mientras
 # no pase de este tiempo; pasado esto se desconecta solo. Con avisos push el doctor no necesita tener la app abierta.
 MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.0")      # versión vigente de la app Android (APK)
@@ -1689,6 +1689,102 @@ def asignar_doctor_empresa(solicitud_id, proveedor_id, empresa_id, usuario_id):
         enviar_danaconnect(numero, f"Sanitas: Te asignaron un servicio de {nombre_serv.replace('é','e')} en {(distrito or '').title()}. Abre la app: {_base_url()}/proveedor")
         sms_aviso(numero, "servicio asignado")
     return {'status': 'ok', 'solicitud_id': solicitud_id}
+
+
+def reasignar_doctor_empresa(solicitud_id, proveedor_nuevo, empresa_id, usuario_id):
+    """La empresa pasa un servicio ya asignado (o en camino) a otro doctor suyo. El anterior queda libre y excluido
+    de esta solicitud; el nuevo la recibe como 'asignado' y el cliente ve al nuevo doctor."""
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""SELECT s.estado, s.proveedor_id, s.tipo_servicio, s.origen_distrito, p.empresa_id
+                       FROM solicitudes s LEFT JOIN proveedores p ON p.id = s.proveedor_id
+                       WHERE s.id = %s FOR UPDATE OF s""", (solicitud_id,))
+        r = cur.fetchone()
+        if not r:
+            return {'status': 'error', 'mensaje': 'Solicitud no encontrada', 'codigo': 404}
+        estado, anterior, tipo, distrito, emp_actual = r
+        if emp_actual != empresa_id:
+            conn.rollback()
+            return {'status': 'error', 'mensaje': 'Servicio no encontrado', 'codigo': 404}
+        if estado not in ('asignado', 'en_camino') or not anterior:
+            conn.rollback()
+            return {'status': 'error', 'mensaje': 'Solo se puede reasignar mientras el doctor está asignado o en camino (aún no llegó)', 'codigo': 409}
+        if anterior == proveedor_nuevo:
+            conn.rollback()
+            return {'status': 'error', 'mensaje': 'Elige un doctor distinto al actual', 'codigo': 409}
+
+        cur.execute("""SELECT p.tipo_servicio, p.telefono, pe.estado
+                       FROM proveedores p JOIN proveedores_estado pe ON pe.proveedor_id = p.id
+                       WHERE p.id = %s AND p.empresa_id = %s FOR UPDATE OF pe""", (proveedor_nuevo, empresa_id))
+        d = cur.fetchone()
+        if not d:
+            conn.rollback()
+            return {'status': 'error', 'mensaje': 'Ese doctor no pertenece a tu empresa', 'codigo': 409}
+        tipo_doc, tel_doc, estado_doc = d
+        if tipo_doc not in (tipo, 'AMBOS'):
+            conn.rollback()
+            return {'status': 'error', 'mensaje': 'Ese doctor no atiende este tipo de servicio', 'codigo': 409}
+        if estado_doc not in ('disponible', 'desconectado'):
+            conn.rollback()
+            return {'status': 'error', 'mensaje': 'Ese doctor está atendiendo u ocupado con otra solicitud', 'codigo': 409}
+
+        cur.execute("""UPDATE solicitudes
+                       SET estado = 'asignado', proveedor_id = %s, asignado_en = NOW(),
+                           en_camino_en = NULL, en_camino_eta_min = NULL, en_camino_ubicacion = NULL,
+                           alerta_demora_en = NULL
+                       WHERE id = %s""", (proveedor_nuevo, solicitud_id))
+        cur.execute("""INSERT INTO solicitudes_proveedores_excluidos (solicitud_id, proveedor_id, motivo)
+                       VALUES (%s, %s, 'reasignado_por_empresa') ON CONFLICT DO NOTHING""", (solicitud_id, anterior))
+        # el anterior queda libre (si seguía ocupado con este servicio); el nuevo pasa a ocupado
+        cur.execute("""UPDATE proveedores_estado SET estado = 'disponible'
+                       WHERE proveedor_id = %s AND estado = 'ocupado'""", (anterior,))
+        cur.execute("UPDATE proveedores_estado SET estado = 'ocupado' WHERE proveedor_id = %s", (proveedor_nuevo,))
+        cur.execute("""INSERT INTO solicitudes_ofertas (solicitud_id, proveedor_id, estado, respondido_en)
+                       VALUES (%s, %s, 'aceptada', NOW())""", (solicitud_id, proveedor_nuevo))
+        cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+                       VALUES (%s, %s, 'asignado', 'empresa_reasigna')""", (solicitud_id, estado))
+        _mad_audit(cur, usuario_id, "empresa_reasigna", f"solicitud:{solicitud_id}",
+                   {"de": anterior, "a": proveedor_nuevo, "estado_antes": estado})
+        cur.execute("SELECT telefono FROM proveedores WHERE id = %s", (anterior,))
+        tel_ant = (cur.fetchone() or [None])[0]
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+    nombre_serv = "Médico a domicilio" if tipo == "MAD" else "Ambulancia"
+    try:
+        notificar_cliente_proveedor_asignado(solicitud_id)
+    except Exception as e:
+        logging.warning(f"[MAD] aviso al cliente por reasignación {solicitud_id}: {e}")
+    enviar_push_proveedor(anterior, "Servicio reasignado",
+                          f"Tu empresa pasó el servicio de {(distrito or 'zona no especificada').title()} a otro doctor. Ya no debes ir.", tag="reasignado")
+    enviar_push_proveedor(proveedor_nuevo, f"Te asignaron un servicio: {nombre_serv}",
+                          f"{(distrito or 'Zona no especificada').title()}. Abre la app para ver los datos.", tag="asignado")
+    numero = _normalizar_celular_pe(tel_doc)
+    if numero:
+        enviar_danaconnect(numero, f"Sanitas: Te asignaron un servicio de {nombre_serv.replace('é','e')} en {(distrito or '').title()}. Abre la app: {_base_url()}/proveedor")
+        sms_aviso(numero, "servicio reasignado")
+    n_ant = _normalizar_celular_pe(tel_ant) if tel_ant else None
+    if n_ant:
+        enviar_danaconnect(n_ant, f"Sanitas: El servicio en {(distrito or '').title()} fue reasignado a otro doctor. Ya no debes ir.")
+        sms_aviso(n_ant, "servicio reasignado anterior")
+    return {'status': 'ok', 'solicitud_id': solicitud_id}
+
+
+@con_log_errores
+def handle_mad_empresa_reasignar(request, solicitud_id):
+    s, err = _mad_empresa_ctx(request)
+    if err:
+        return err
+    data = request.get_json(force=True, silent=True) or {}
+    try:
+        pid = int(data.get("proveedor_id"))
+    except (TypeError, ValueError):
+        return _err("Elige el doctor al que se reasigna")
+    r = reasignar_doctor_empresa(int(solicitud_id), pid, s["empresa_id"], s["id"])
+    if r.get("status") != "ok":
+        return _mad_json({"error": r.get("mensaje") or "No se pudo reasignar"}, r.get("codigo", 409))
+    return _mad_json({"ok": True})
 
 
 def _vencer_ofertas_empresa():
@@ -4862,8 +4958,10 @@ def handle_mad_monitor_datos(request):
                       AND pe3.actualizado_en > NOW() - INTERVAL '{MAD_COBERTURA_SENAL_MIN} minutes'
                       AND ST_DWithin(pe3.ubicacion, s.origen, {RADIO_MAXIMO_METROS})) AS conectados_cerca,
                    COALESCE(s.busqueda_desde, s.creado_en) AS busqueda_desde,
-                   s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre, s.cliente_telefono_alterno, COALESCE(s.requiere_pediatra, FALSE)
+                   s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre, s.cliente_telefono_alterno, COALESCE(s.requiere_pediatra, FALSE),
+                   cu.nombre
             FROM solicitudes s
+            LEFT JOIN mad_usuarios cu ON cu.id = s.creado_por_usuario_id
             LEFT JOIN proveedores p ON p.id = s.proveedor_id
             LEFT JOIN mad_empresas em ON em.id = p.empresa_id
             LEFT JOIN mad_empresas er ON er.id = s.empresa_reservada_id
@@ -4904,15 +5002,17 @@ def handle_mad_monitor_datos(request):
                 "empresa_reservada_id": r[35], "empresa_reservada": r[36],
                 "proveedor_reservado_id": r[37], "proveedor_reservado": r[38],
                 "cliente_telefono_alterno": r[39], "requiere_pediatra": bool(r[40]),
+                "registrado_por": r[41],
             })
 
         cur.execute("""
             SELECT p.id, p.nombre, p.telefono, p.tipo_servicio, pe.estado,
                    ST_Y(pe.ubicacion::geometry) AS lat, ST_X(pe.ubicacion::geometry) AS lng,
                    pe.actualizado_en,
-                   COALESCE(lib.l7, 0), COALESCE(lib.l30, 0), lib.ultima
+                   COALESCE(lib.l7, 0), COALESCE(lib.l30, 0), lib.ultima, p.empresa_id, emp.nombre
             FROM proveedores p
             JOIN proveedores_estado pe ON pe.proveedor_id = p.id
+            LEFT JOIN mad_empresas emp ON emp.id = p.empresa_id
             LEFT JOIN (
                 SELECT proveedor_id,
                        COUNT(*) FILTER (WHERE creado_en > NOW() - INTERVAL '7 days')  AS l7,
@@ -4928,6 +5028,7 @@ def handle_mad_monitor_datos(request):
             "estado": r[4], "lat": r[5], "lng": r[6], "actualizado_en": _iso(r[7]),
             "lib_7": int(r[8]), "lib_30": int(r[9]), "lib_ultima": _iso(r[10]),
             "alerta_lib": int(r[8]) >= MAD_LIB_ALERTA_7D or int(r[9]) >= MAD_LIB_ALERTA_30D,
+            "empresa_id": r[11], "empresa": r[12],
         } for r in cur.fetchall()]
     finally:
         cur.close(); conn.close()
@@ -6303,6 +6404,8 @@ def mad_router(request, path):
         if x and x.isdigit(): return handle_mad_empresa_oferta_accion(request, int(x), "aceptar")
         x = _entre(path, "/mad/empresa/ofertas/", "/rechazar")
         if x and x.isdigit(): return handle_mad_empresa_oferta_accion(request, int(x), "rechazar")
+        x = _entre(path, "/mad/empresa/solicitudes/", "/reasignar")
+        if x and x.isdigit(): return handle_mad_empresa_reasignar(request, int(x))
         x = _entre(path, "/mad/empresa/solicitudes/", "/recordatorio-ok")
         if x and x.isdigit(): return handle_mad_empresa_recordatorio_ok(request, int(x))
         x = _entre(path, "/mad/empresa/solicitudes/", "/asignar-programado")

@@ -1,0 +1,923 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Mis doctores — Sanitas MAD</title>
+<link rel="icon" type="image/x-icon" href="/assets/favicon_sanitas.ico">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="/static/mad_auth.js"></script>
+<style>
+  :root{ --navy:#003654; --teal:#00A9B7; --teal-dark:#007A87; --bg:#F4F7F9; --border:#DCE4E8; --gray:#6B7A82; --danger:#D64545; }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--navy)}
+  header{background:linear-gradient(135deg,var(--navy),var(--teal-dark));color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
+  header h1{margin:0;font-size:17px}
+  header small{opacity:.8;display:block;font-size:12px}
+  .btn{background:#fff;color:var(--navy);border:none;border-radius:6px;padding:7px 11px;font-weight:600;cursor:pointer;font-size:12.5px}
+  .btn.sec{background:none;color:#fff;border:1px solid rgba(255,255,255,.5)}
+  .btn:disabled{opacity:.6}
+  /* botones de las tarjetas de solicitud (el .btn.sec del encabezado es blanco y no se ve sobre fondo claro) */
+  .ob{border:2px solid transparent;border-radius:8px;padding:10px 16px;font-weight:700;font-size:14px;cursor:pointer;margin:2px 4px 2px 0}
+  .ob.si{background:#2E9E5B;color:#fff}
+  .ob.no{background:#fff;color:#c0392b;border-color:#c0392b}
+  .ob.gris{background:#fff;color:#4b5563;border-color:#9ca3af}
+  .ob.cola{background:#fff8e6;color:#8a5a00;border-color:#E8A33D}
+  .ob:disabled{opacity:.6;cursor:default}
+  main{max-width:1000px;margin:0 auto;padding:14px}
+  .card{background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px}
+  .filtros{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+  .filtros label{font-size:11px;color:var(--gray);display:block;margin-bottom:3px;text-transform:uppercase}
+  .filtros input{padding:8px;border:1px solid var(--border);border-radius:6px;font-size:14px}
+  .filtros button{padding:9px 12px;border:1px solid var(--border);background:#fff;border-radius:6px;cursor:pointer;font-size:13px}
+  .filtros button.main{background:var(--teal);color:#fff;border-color:var(--teal);font-weight:700}
+  .filtros button.excel{background:#1D6F42;color:#fff;border-color:#1D6F42;font-weight:700;margin-left:auto}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px}
+  .kpi{background:#fff;border:1px solid var(--border);border-radius:10px;padding:12px;text-align:center}
+  .kpi b{display:block;font-size:26px}
+  .kpi span{font-size:11.5px;color:var(--gray);text-transform:uppercase}
+  .tabla{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th{background:var(--navy);color:#fff;text-align:left;padding:9px 10px;font-size:12px}
+  td{padding:9px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+  .badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;color:#fff;white-space:nowrap}
+  .muted{color:var(--gray);font-size:12px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.4px;color:var(--gray);margin:0}
+  .fila-titulo{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap}
+  .mini{border:1px solid var(--border);background:#fff;border-radius:6px;padding:4px 9px;font-size:12px;cursor:pointer;margin:2px 2px 2px 0}
+  .mini.rojo{color:var(--danger);border-color:#f0c2bb}
+  .msg{color:var(--danger);font-size:13px;min-height:18px;margin-bottom:8px}
+  #map{height:420px;border-radius:8px}
+  .leyenda{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:10px;font-size:12.5px}
+  .leyenda span{display:inline-flex;align-items:center;gap:5px}
+  .leyenda i{width:13px;height:13px;border-radius:50%;display:inline-block;border:3px solid var(--c);background:#fff}
+  .serv{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid var(--border);border-left:5px solid var(--c);border-radius:8px;padding:9px 12px;margin-bottom:8px}
+  .serv button{border:none;border-radius:8px;padding:9px 13px;font-weight:700;cursor:pointer;color:#fff;background:var(--teal);font-size:13px}
+  .serv button:disabled{opacity:.6}
+  #modalConv{display:none;position:fixed;inset:0;background:rgba(0,54,84,.45);z-index:2100;align-items:center;justify-content:center;padding:16px}
+  #modalConv .caja{background:#fff;border-radius:12px;width:100%;max-width:520px;max-height:88vh;overflow-y:auto;padding:18px}
+  .burbuja{max-width:85%;padding:8px 11px;border-radius:12px;margin:6px 0;font-size:14px}
+  .burbuja small{display:block;font-size:11px;opacity:.7;margin-top:2px}
+  .burbuja.cli{background:#e8f1fb;border-bottom-left-radius:3px}
+  .burbuja.doc{background:#e6f6ec;border-bottom-right-radius:3px;margin-left:auto}
+  .burbuja b{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.03em}
+  .pin-prov{width:32px;height:32px;border-radius:50%;border:3px solid var(--c);background:#fff;color:var(--c);
+    font-weight:700;font-size:11px;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,.3)}
+  .form-doc{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+  .form-doc input,.form-doc select{padding:9px;border:1px solid var(--border);border-radius:6px;font-size:14px;min-width:0}
+  .form-doc button{grid-column:1/-1;padding:10px;background:var(--teal);color:#fff;border:none;border-radius:6px;font-weight:700;cursor:pointer}
+  #credencial{display:none;background:#fff8e6;border:1px solid #f0d58a;border-radius:8px;padding:10px 12px;font-size:13px;margin:10px 0}
+  @media(max-width:600px){ .form-doc{grid-template-columns:1fr} }
+  #credencialUsr{display:none;background:#fff8e6;border:1px solid #f0d58a;border-radius:8px;padding:10px 12px;font-size:13px;margin:10px 0}
+  #modalDoc{display:none;position:fixed;inset:0;background:rgba(0,54,84,.45);z-index:2000;align-items:center;justify-content:center;padding:16px}
+  #modalDoc .caja{background:#fff;border-radius:12px;width:100%;max-width:420px;padding:18px}
+  #modalDoc input,#modalDoc select{width:100%;padding:9px;border:1px solid var(--border);border-radius:6px;font-size:14px;margin-top:8px}
+  #modalDoc .botones{display:flex;gap:8px;margin-top:14px}
+  #modalDoc .botones button{flex:1;padding:10px;border:none;border-radius:8px;font-weight:700;cursor:pointer}
+</style>
+</head>
+<body>
+<div id="avisoSonido" onclick="activarSonido()" style="display:none;position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;text-align:center;padding:14px;font:600 16px system-ui,sans-serif;cursor:pointer">🔊 Toca aquí para activar el sonido de las alertas</div>
+<header>
+  <div><h1 id="titulo">Mis doctores</h1><small id="quien"></small></div>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <label id="cajaVolumen" style="display:flex;align-items:center;gap:6px;font-size:13px" title="Volumen del aviso de servicios nuevos">
+      🔊 <input type="range" id="volAlarma" min="1" max="10" step="1" style="width:90px" title="1 = muy bajo (nunca mudo) · 10 = máximo"><b id="volTxt" style="min-width:14px">8</b>
+      <button class="btn sec" id="btnProbarSonido" type="button">Probar</button>
+    </label>
+    <button class="btn" id="btnRefrescar">🔄 Actualizar</button>
+    <button class="btn sec" id="btnSalir">Salir</button>
+  </div>
+</header>
+<main>
+  <div class="card" id="panelOfertas" style="display:none;border:2px solid #E8A33D">
+    <h3 style="margin:0 0 8px">🔔 Solicitudes para tu empresa</h3>
+    <div id="listaOfertas"></div>
+  </div>
+  <div class="card" id="panelRecordatorios" style="display:none;border:2px solid #C0392B;background:#fff7f5">
+    <h3 style="margin:0 0 4px">⏰ Recordatorio: avisa a tu doctor</h3>
+    <div class="muted" style="margin-bottom:8px">Estos servicios programados empiezan en una hora o menos. Confirma cuando ya le avisaste al doctor.</div>
+    <div id="listaRecordatorios"></div>
+  </div>
+  <div class="card" id="panelProgramados" style="display:none;border:2px solid #1F6FB2">
+    <h3 style="margin:0 0 4px">📅 Servicios programados para tu empresa</h3>
+    <div class="muted" style="margin-bottom:8px">El monitor los reservó para ti. Elige desde ya el doctor que los atenderá: no queda ocupado hasta la hora del servicio, y se le avisa por la app. Puedes cambiarlo mientras no empiece la búsqueda.</div>
+    <div id="listaProgramados"></div>
+  </div>
+  <div class="card filtros">
+    <div><label>Desde</label><input type="date" id="fDesde"></div>
+    <div><label>Hasta</label><input type="date" id="fHasta"></div>
+    <button class="main" id="btnVer">Ver</button>
+    <button data-r="hoy">Hoy</button><button data-r="mes">Este mes</button><button data-r="mesant">Mes anterior</button>
+    <button class="excel" id="btnExcel">📥 Descargar Excel</button>
+  </div>
+  <div class="msg" id="msg"></div>
+
+  <div class="kpis">
+    <div class="kpi"><b id="kHoy">0</b><span>Hoy</span></div>
+    <div class="kpi"><b id="kMes">0</b><span>Este mes</span></div>
+    <div class="kpi"><b id="kRango">0</b><span>En el rango</span></div>
+    <div class="kpi"><b id="kMad">0</b><span>Médico</span></div>
+    <div class="kpi"><b id="kAmb">0</b><span>Ambulancia</span></div>
+  </div>
+
+  <div class="card">
+    <div class="fila-titulo">
+      <h2>Ubicación de mis doctores</h2>
+      <button class="mini" id="btnVerTodos">🎯 Ver todos</button>
+    </div>
+    <div id="map"></div>
+    <div class="leyenda" id="leyenda"></div>
+    <div class="muted" id="notaMapa" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card" id="panelServicios" style="display:none">
+    <div class="fila-titulo"><h2>Servicios en curso de mis doctores</h2></div>
+    <div class="muted" style="margin-bottom:8px">Si un doctor no puede marcar su avance desde el celular, hazlo tú aquí.</div>
+    <div id="listaServicios"></div>
+  </div>
+
+  <div class="card tabla">
+    <div class="fila-titulo"><h2>Servicios del rango</h2><span class="muted" id="notaServicios"></span></div>
+    <table>
+      <thead><tr><th>N°</th><th>Doctor</th><th>Tipo</th><th>Estado</th><th>Paciente</th><th>Dirección</th><th>Asignado</th><th>Llegó</th><th>Terminó</th><th>Conversación</th></tr></thead>
+      <tbody id="tServicios"></tbody>
+    </table>
+  </div>
+
+  <div class="card tabla">
+    <div class="fila-titulo">
+      <h2>Doctores</h2>
+      <button class="mini" id="btnNuevoDoc">➕ Nuevo doctor</button>
+    </div>
+    <div id="panelNuevo" style="display:none">
+      <form class="form-doc" id="formDoctor">
+        <input id="dNombre" placeholder="Nombre (ej. Dr. Juan Pérez)" required>
+        <input id="dUsuario" placeholder="Usuario (ej. jperez)" required autocapitalize="none">
+        <input id="dTelefono" placeholder="Celular (9 dígitos)" required inputmode="numeric">
+        <input id="dCmp" placeholder="CMP (4 a 6 dígitos)" inputmode="numeric" maxlength="6">
+        <select id="dTipo">
+          <option value="MAD">Médico a domicilio</option>
+          <option value="AMBULANCIA">Ambulancia</option>
+          <option value="AMBOS">Ambos</option>
+        </select>
+        <button type="submit">Crear doctor</button>
+      </form>
+    </div>
+    <div id="credencial"></div>
+    <table>
+      <thead><tr><th>Doctor</th><th>Estado ahora</th><th>Hoy</th><th>Este mes</th><th>En el rango</th><th>Detalle</th><th>Acceso</th></tr></thead>
+      <tbody id="tDoctores"></tbody>
+    </table>
+  </div>
+
+  <div class="card tabla">
+    <div class="fila-titulo">
+      <h2>Usuarios con acceso a este portal</h2>
+      <button class="mini" id="btnNuevoUsr">➕ Nuevo usuario</button>
+    </div>
+    <div id="panelNuevoUsr" style="display:none">
+      <form class="form-doc" id="formUsuario">
+        <input id="uNombre" placeholder="Nombre de la persona" required>
+        <input id="uUsuario" placeholder="Usuario (ej. mrojas)" required autocapitalize="none">
+        <button type="submit">Crear usuario</button>
+      </form>
+    </div>
+    <div id="credencialUsr"></div>
+    <table>
+      <thead><tr><th>Usuario</th><th>Estado</th><th>Último ingreso</th><th>Acceso</th></tr></thead>
+      <tbody id="tUsuarios"></tbody>
+    </table>
+  </div>
+
+  <div class="card tabla">
+    <div class="fila-titulo"><h2>Servicios por día (todos mis doctores)</h2></div>
+    <table>
+      <thead><tr><th>Día</th><th>Total</th><th>Médico</th><th>Ambulancia</th></tr></thead>
+      <tbody id="tDias"></tbody>
+    </table>
+  </div>
+  <div class="muted" id="act"></div>
+</main>
+
+<div id="modalRechazo" style="display:none;position:fixed;inset:0;background:rgba(0,54,84,.5);z-index:3000;align-items:center;justify-content:center;padding:16px">
+  <div style="background:#fff;border-radius:12px;width:100%;max-width:400px;padding:18px">
+    <b style="font-size:16px">No aceptar el servicio</b>
+    <div class="muted" id="rzResumen" style="margin:4px 0 10px"></div>
+    <label style="font-size:13px;font-weight:700">Motivo</label>
+    <select id="rzMotivo" style="width:100%;padding:9px;border:1px solid var(--border);border-radius:6px;margin:4px 0 10px">
+      <option value="sin_unidades">Sin unidades disponibles ahora</option>
+      <option value="fuera_zona">Fuera de mi zona de cobertura</option>
+      <option value="sin_pediatra">Sin médico pediatra disponible</option>
+      <option value="otro">Otro motivo</option>
+    </select>
+    <label style="font-size:13px;font-weight:700">¿Desde qué hora tienes unidades disponibles? <span class="muted" style="font-weight:400">(opcional)</span></label>
+    <input type="time" id="rzHora" style="width:100%;padding:9px;border:1px solid var(--border);border-radius:6px;margin:4px 0 4px">
+    <div class="muted" style="font-size:12px">Sanitas verá esta hora para saber cuándo puedes atender. Si la hora ya pasó hoy, se toma como la de mañana.</div>
+    <div id="rzError" style="color:#c0392b;font-size:12.5px;min-height:16px;margin-top:6px"></div>
+    <div style="display:flex;gap:8px;margin-top:6px">
+      <button class="ob gris" id="rzCancelar" style="flex:1">Volver</button>
+      <button class="ob" id="rzConfirmar" style="flex:1;background:#c0392b;color:#fff">No aceptar</button>
+    </div>
+  </div>
+</div>
+
+<div id="modalConv">
+  <div class="caja">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <b style="font-size:16px" id="convTitulo">Conversación</b>
+      <button class="mini" id="convCerrar">✕ Cerrar</button>
+    </div>
+    <div class="muted" id="convSub" style="margin:4px 0 8px"></div>
+    <div id="convCuerpo"></div>
+  </div>
+</div>
+
+<div id="modalDoc">
+  <div class="caja">
+    <b style="font-size:16px">Editar doctor</b>
+    <div class="muted" id="eUsuarioInfo" style="margin-top:4px"></div>
+    <form id="formEditar">
+      <input id="eNombre" placeholder="Nombre" required maxlength="120">
+      <input id="eTelefono" placeholder="Celular (9 dígitos)" required inputmode="numeric">
+      <input id="eCmp" placeholder="CMP (4 a 6 dígitos)" inputmode="numeric" maxlength="6">
+      <select id="eTipo">
+        <option value="MAD">Médico a domicilio</option>
+        <option value="AMBULANCIA">Ambulancia</option>
+        <option value="AMBOS">Ambos</option>
+      </select>
+      <div class="muted" style="margin-top:8px">Si cambias el celular, se enviará un aviso al número nuevo y al anterior. Las solicitudes por SMS llegarán al nuevo.</div>
+      <div class="msg" id="eError" style="margin:8px 0 0"></div>
+      <div class="botones">
+        <button type="button" id="eCancelar" style="background:#eef1f5;color:var(--navy)">Volver</button>
+        <button type="submit" id="eGuardar" style="background:var(--teal);color:#fff">Guardar cambios</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+/** Datos del paciente + código OSA (sin síntomas ni antecedentes). */
+const etiquetaDoc = d => String(d || '').length === 9 ? 'CE' : 'DNI';
+const PAC = x => {
+  if (!x || !(x.paciente_nombre || x.paciente_dni || x.codigo_osa)) return '';
+  const partes = [];
+  if (x.paciente_nombre || x.paciente_dni || x.paciente_edad != null)
+    partes.push('🧑 <b>' + esc(x.paciente_nombre || 'Paciente') + '</b>' + (x.paciente_dni ? ' · ' + etiquetaDoc(x.paciente_dni) + ' ' + esc(x.paciente_dni) : '') + (x.paciente_edad != null ? ' · ' + esc(x.paciente_edad) + ' años' : ''));
+  if (x.codigo_osa) partes.push('🧾 OSA <b>' + esc(x.codigo_osa) + '</b>');
+  return '<div style="margin-top:4px;background:#eef4fb;border-radius:6px;padding:5px 8px;font-size:13px">' + partes.join(' &nbsp;·&nbsp; ') + '</div>';
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const p2 = n => String(n).padStart(2, '0');
+const iso = d => `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`;
+const corta = f => { const [y, m, d] = f.split('-'); return `${d}/${m}/${y}`; };
+const setMsg = t => { $('msg').textContent = t || ''; };
+const ESTADO = { disponible:['Disponible','#2E9E5B'], en_oferta:['Recibiendo oferta','#E8A33D'],
+                 ocupado:['En servicio','#2d6cdf'], desconectado:['Desconectado','#9aa5ab'] };
+// Colores del mapa: disponibilidad + etapa del servicio
+const VISUAL = {
+  disponible:  ['Disponible', '#2E9E5B'],
+  en_oferta:   ['Recibiendo oferta', '#E8A33D'],
+  asignado:    ['Servicio asignado', '#17A2D8'],
+  en_camino:   ['En camino', '#2d6cdf'],
+  llego:       ['Llegó al domicilio', '#8E44AD'],
+  en_atencion: ['En atención', '#D64545'],
+  ocupado:     ['En servicio', '#2d6cdf'],
+  sin_senal:   ['Señal antigua', '#9aa5ab'],
+};
+const MAX_COLA = 2;   // servicios que un doctor puede tener esperando (igual que MAD_COLA_MAX del servidor)
+const SIGUIENTE = {   // próxima etapa que puede marcar la empresa
+  asignado:    ['en_camino',  '🚗 Marcar en camino'],
+  en_camino:   ['llego',      '📍 Marcar que llegó'],
+  llego:       ['en_atencion','🩺 Marcar en atención'],
+  en_atencion: ['finalizado', '✅ Finalizar servicio'],
+};
+let doctoresMap = {};
+const OCULTO = { desconectado:'desconectados', sin_senal:'sin señal reciente' };
+
+async function post(url, body){
+  const r = await MadAuth.fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify(body || {}) });
+  let d = {}; try { d = await r.json(); } catch (e) {}
+  return { ok: r.ok, d };
+}
+
+/* ───────── Rango de fechas ───────── */
+function fijarRango(t){
+  const h = new Date(); let d = h, a = h;
+  if (t === 'mes') d = new Date(h.getFullYear(), h.getMonth(), 1);
+  if (t === 'mesant'){ d = new Date(h.getFullYear(), h.getMonth()-1, 1); a = new Date(h.getFullYear(), h.getMonth(), 0); }
+  $('fDesde').value = iso(d); $('fHasta').value = iso(a);
+  cargar();
+}
+
+/* ───────── Resumen y tabla de doctores ───────── */
+async function cargar(){
+  const desde = $('fDesde').value, hasta = $('fHasta').value;
+  try{
+    const r = await MadAuth.fetch(`/mad/empresa/resumen?desde=${desde}&hasta=${hasta}`, { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok){ $('act').textContent = d.error || 'Error'; return; }
+
+    $('titulo').textContent = d.empresa;
+    doctoresMap = {}; d.doctores.forEach(x => { doctoresMap[x.id] = x; });
+    const t = d.totales;
+    $('kHoy').textContent = t.hoy; $('kMes').textContent = t.mes; $('kRango').textContent = t.rango;
+    $('kMad').textContent = t.rango_mad; $('kAmb').textContent = t.rango_ambulancia;
+
+    $('tDoctores').innerHTML = d.doctores.length ? d.doctores.map(x => {
+      if (x.vigente === false) {
+        return `<tr style="background:#fafafa">
+          <td><b>${esc(x.nombre)}</b><br><span class="muted">${esc(x.tipo_servicio)}${x.cmp ? ' · CMP ' + esc(x.cmp) : ''}</span></td>
+          <td><span class="badge" style="background:#9aa5ab">Ya no pertenece a tu empresa</span></td>
+          <td><b>${x.hoy}</b></td><td><b>${x.mes}</b></td><td><b>${x.rango}</b></td>
+          <td class="muted">${x.rango_mad} méd. · ${x.rango_ambulancia} amb.</td>
+          <td class="muted">—</td></tr>`;
+      }
+      let [txt, col] = ESTADO[x.estado] || ESTADO.desconectado;
+      if (!x.usuario_activo){ txt = 'Cuenta inactiva'; col = '#9aa5ab'; }
+      else if (['disponible','en_oferta','ocupado'].includes(x.estado) && (x.minutos_senal == null || x.minutos_senal > 5)){ txt = 'Señal antigua'; col = '#9aa5ab'; }
+      const pendiente = x.usuario_activo && !x.totp_activo && !x.ultimo_login ? '<br><span class="muted">⏳ Pendiente de primer ingreso</span>' : '';
+      return `<tr>
+        <td><b>${esc(x.nombre)}</b><br><span class="muted">@${esc(x.usuario || '')} · ${esc(x.tipo_servicio)}${x.cmp ? ' · CMP ' + esc(x.cmp) : (x.tipo_servicio !== 'AMBULANCIA' ? ' · <b style="color:#b8433a">Sin CMP</b>' : '')}</span></td>
+        <td><span class="badge" style="background:${col}">${txt}</span>${pendiente}</td>
+        <td><b>${x.hoy}</b></td><td><b>${x.mes}</b></td><td><b>${x.rango}</b></td>
+        <td class="muted">${x.rango_mad} méd. · ${x.rango_ambulancia} amb.</td>
+        <td>
+          <button class="mini" data-editar="${x.id}">Editar</button>
+          <button class="mini" data-reset="${x.id}">Resetear acceso</button>
+          <button class="mini ${x.usuario_activo ? 'rojo' : ''}" data-estado="${x.id}" data-activo="${x.usuario_activo ? 0 : 1}">${x.usuario_activo ? 'Desactivar' : 'Activar'}</button>
+        </td></tr>`;
+    }).join('') : '<tr><td colspan="7" class="muted" style="text-align:center;padding:16px">Aún no tienes doctores. Crea el primero con "➕ Nuevo doctor".</td></tr>';
+
+    $('tDoctores').querySelectorAll('[data-editar]').forEach(b => b.onclick = () => abrirEditar(Number(b.dataset.editar)));
+    $('tDoctores').querySelectorAll('[data-reset]').forEach(b => b.onclick = async () => {
+      if (!confirm('¿Resetear la clave y Google Authenticator de este doctor? Deberá configurarlo de nuevo.')) return;
+      setMsg('');
+      const { ok, d } = await post(`/mad/empresa/doctores/${b.dataset.reset}/reset`);
+      if (ok) mostrarCredencial(d.usuario, d.password_temporal); else setMsg(d.error || 'No se pudo resetear');
+      cargar();
+    });
+    $('tDoctores').querySelectorAll('[data-estado]').forEach(b => b.onclick = async () => {
+      const activo = b.dataset.activo === '1';
+      if (!activo && !confirm('¿Desactivar a este doctor? Se cerrarán sus sesiones y dejará de recibir solicitudes.')) return;
+      setMsg('');
+      const { ok, d } = await post(`/mad/empresa/doctores/${b.dataset.estado}/estado`, { activo });
+      if (!ok) setMsg(d.error || 'No se pudo actualizar');
+      cargar(); cargarMapa();
+    });
+
+    $('tDias').innerHTML = d.por_dia.length
+      ? d.por_dia.map(x => `<tr><td>${corta(x.fecha)}</td><td><b>${x.total}</b></td><td>${x.mad}</td><td>${x.ambulancia}</td></tr>`).join('')
+      : '<tr><td colspan="4" class="muted" style="text-align:center;padding:16px">Sin servicios en este rango</td></tr>';
+
+    cargarServicios();
+    $('act').textContent = 'Actualizado ' + new Date().toLocaleTimeString('es-PE');
+  }catch(e){
+    $('act').textContent = 'Sin conexión, reintentando…';
+  }
+}
+
+/* ───────── Servicios del rango y conversación ───────── */
+const ETAPA = { asignado:'Asignado', en_camino:'En camino', llego:'Llegó', en_atencion:'En atención', finalizado:'Finalizado' };
+const hhmm = t => t ? new Date(t).toLocaleString('es-PE', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' }) : '—';
+
+async function cargarServicios(){
+  try{
+    const r = await MadAuth.fetch(`/mad/empresa/servicios?desde=${$('fDesde').value}&hasta=${$('fHasta').value}`, { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok) return;
+    $('notaServicios').textContent = d.servicios.length >= d.limite ? `Se muestran los ${d.limite} más recientes; el Excel trae todos.` : '';
+    $('tServicios').innerHTML = d.servicios.length ? d.servicios.map(x => `<tr>
+      <td><b>#${x.id}</b>${x.codigo_osa ? '<br><span class="muted">OSA ' + esc(x.codigo_osa) + '</span>' : ''}</td><td>${esc(x.doctor)}</td>
+      <td>${x.tipo === 'AMBULANCIA' ? 'Ambulancia' : 'Médico'}${x.requiere_pediatra ? '<br><span style="color:#7b3fa0;font-weight:700">👶 Pediatra</span>' : ''}</td><td>${ETAPA[x.estado] || esc(x.estado)}${x.en_cola ? '<br><span style="color:#8a5a00;font-weight:700">⏳ En cola</span>' : ''}</td>
+      <td>${esc(x.paciente_nombre || '—')}${x.paciente_dni ? '<br><span class="muted">' + etiquetaDoc(x.paciente_dni) + ' ' + esc(x.paciente_dni) + (x.paciente_edad != null ? ' · ' + esc(x.paciente_edad) + ' años' : '') + '</span>' : ''}</td>
+      <td>${esc(x.direccion || '—')}<br><span class="muted">${esc((x.distrito || '').toLowerCase())}</span></td>
+      <td class="muted">${hhmm(x.asignado_en)}</td><td class="muted">${hhmm(x.llego_en)}</td><td class="muted">${hhmm(x.finalizado_en)}</td>
+      <td><button class="mini" data-conv="${x.id}">💬 ${x.mensajes ? 'Ver (' + x.mensajes + ')' : 'Sin mensajes'}</button></td></tr>`).join('')
+      : '<tr><td colspan="10" class="muted" style="text-align:center;padding:16px">Sin servicios en este rango</td></tr>';
+    $('tServicios').querySelectorAll('[data-conv]').forEach(b => b.onclick = () => verConversacion(Number(b.dataset.conv)));
+  }catch(e){}
+}
+
+async function verConversacion(id){
+  $('convTitulo').textContent = `Conversación · servicio #${id}`;
+  $('convSub').textContent = ''; $('convCuerpo').innerHTML = '<div class="muted">Cargando…</div>';
+  $('modalConv').style.display = 'flex';
+  try{
+    const r = await MadAuth.fetch(`/mad/empresa/solicitudes/${id}/conversacion`, { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok){ $('convCuerpo').innerHTML = `<div class="muted">${esc(d.error || 'No se pudo cargar')}</div>`; return; }
+    $('convSub').textContent = `${d.servicio.doctor || ''} · ${ETAPA[d.servicio.estado] || d.servicio.estado}`;
+    $('convCuerpo').innerHTML = d.mensajes.length ? d.mensajes.map(m =>
+      `<div class="burbuja ${m.de === 'doctor' ? 'doc' : 'cli'}"><b>${m.de === 'doctor' ? 'Doctor' : 'Cliente'}</b>${esc(m.texto)}<small>${hhmm(m.creado_en)}</small></div>`).join('')
+      : '<div class="muted">No hubo mensajes en este servicio.</div>';
+  }catch(e){ $('convCuerpo').innerHTML = '<div class="muted">Sin conexión.</div>'; }
+}
+$('convCerrar').onclick = () => { $('modalConv').style.display = 'none'; };
+
+/* ───────── Nuevo doctor ───────── */
+function mostrarCredencial(usuario, clave){
+  const box = $('credencial');
+  box.innerHTML = '<b>Credenciales temporales</b> (se muestran una sola vez):<br>Usuario: <code id="cU"></code><br>Clave: <code id="cC"></code><br>' +
+    `<span class="muted">El doctor ingresa en ${esc(location.origin)}/proveedor. Al entrar deberá cambiar la clave y configurar Google Authenticator.</span>`;
+  box.querySelector('#cU').textContent = usuario;
+  box.querySelector('#cC').textContent = clave;
+  box.style.display = 'block';
+}
+
+$('btnNuevoDoc').onclick = () => {
+  const p = $('panelNuevo'); p.style.display = p.style.display === 'none' ? 'block' : 'none';
+};
+$('formDoctor').onsubmit = async (e) => {
+  e.preventDefault(); setMsg('');
+  const { ok, d } = await post('/mad/empresa/doctores', {
+    nombre: $('dNombre').value, usuario: $('dUsuario').value,
+    telefono: $('dTelefono').value, cmp: $('dCmp').value, tipo_servicio: $('dTipo').value,
+  });
+  if (!ok){ setMsg(d.error || 'No se pudo crear el doctor'); return; }
+  mostrarCredencial(d.usuario, d.password_temporal);
+  e.target.reset();
+  cargar(); cargarMapa();
+};
+
+/* ───────── Mapa ───────── */
+const map = L.map('map').setView([-12.0464, -77.0428], 12);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom:19, attribution:'&copy; OpenStreetMap' }).addTo(map);
+const capa = L.layerGroup().addTo(map);
+let ptsMapa = [], primerAjuste = false;
+
+const iniciales = n => String(n || '?').replace(/^(Dr\.?|Dra\.?)\s+/i, '').split(' ').filter(Boolean)
+  .slice(0, 2).map(p => p[0].toUpperCase()).join('');
+
+function pin(d){
+  const sin = d.minutos_senal == null || d.minutos_senal > 5;
+  const c = sin ? VISUAL.sin_senal[1] : (VISUAL[d.estado_visual] || VISUAL.disponible)[1];
+  return L.divIcon({ className:'', iconSize:[32, 32], iconAnchor:[16, 16],
+    html:`<div class="pin-prov" style="--c:${c};${sin ? 'border-style:dashed' : ''}">${esc(iniciales(d.nombre))}</div>` });
+}
+
+function pintarLeyenda(cuentas){
+  $('leyenda').innerHTML = Object.entries(VISUAL).filter(([k]) => k !== 'ocupado')
+    .map(([k, [txt, c]]) => `<span><i style="--c:${c}"></i>${txt}${cuentas[k] ? ` <b>(${cuentas[k]})</b>` : ''}</span>`).join('');
+}
+
+function pintarServicios(docs){
+  const lista = [];                                                  // cada doctor con su servicio vigente y, debajo, los que tiene en cola
+  docs.forEach(d => {
+    if (d.servicio) lista.push(d);
+    (d.en_cola || []).forEach(c => lista.push({ ...d, servicio: c, esCola: true }));
+  });
+  $('panelServicios').style.display = lista.length ? 'block' : 'none';
+  if (serviciosBloqueado) return;
+  const ae = document.activeElement;
+  if (ae && ae.closest && ae.closest('#listaServicios') && ae.tagName === 'SELECT') return;   // no pisar el desplegable mientras elige
+  $('listaServicios').innerHTML = lista.map(x => {
+    const v = x.esCola ? ['⏳ En cola · siguiente servicio', '#E8A33D'] : (VISUAL[x.servicio.estado] || VISUAL.ocupado);
+    const sig = x.esCola ? null : SIGUIENTE[x.servicio.estado];
+    return `<div class="serv" style="--c:${v[1]}${x.esCola ? ';margin-left:22px' : ''}">
+      <div><b>${esc(x.nombre)}</b> · <span style="color:${v[1]};font-weight:700">${v[0]}</span><br>
+        <span class="muted">Servicio #${x.servicio.id} · ${x.servicio.tipo === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio'}</span>${BADGE_PED(x.servicio)}
+        <div style="margin-top:3px">📍 ${esc(x.servicio.direccion || 'Sin dirección')} — <b>${esc(x.servicio.distrito || '')}</b>${x.servicio.referencia ? '<br><span class="muted">Ref: ' + esc(x.servicio.referencia) + '</span>' : ''}</div>
+        ${PAC(x.servicio)}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button style="background:#fff;color:var(--navy);border:1px solid var(--border)" data-vconv="${x.servicio.id}">💬 Conversación</button>
+        ${sig ? `<button data-sid="${x.servicio.id}" data-nuevo="${sig[0]}" data-doc="${esc(x.nombre)}" data-txt="${sig[1]}">${sig[1]}</button>` : ''}
+      </div>
+      ${['asignado', 'en_camino'].includes(x.servicio.estado) ? (() => {
+        const libres = docs.filter(d => d.id !== x.id && (d.tipo_servicio === x.servicio.tipo || d.tipo_servicio === 'AMBOS')
+          && ((!d.servicio && ['disponible', 'desconectado'].includes(d.estado))
+              || (d.servicio && d.estado === 'ocupado' && (d.en_cola || []).length < MAX_COLA)));   // libre, o atendiendo con espacio en su cola
+        return libres.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px;width:100%">
+          <select data-rsel="${x.servicio.id}" style="padding:7px;border:1px solid var(--border);border-radius:6px;min-width:180px">
+            <option value="">Reasignar a otro doctor…</option>
+            ${libres.map(d => `<option value="${d.id}">${esc(d.nombre)}${d.servicio ? ' · atendiendo (' + (d.en_cola || []).length + ' en cola)' : (d.estado === 'disponible' ? ' · en línea' : ' · desconectado')}</option>`).join('')}
+          </select>
+          <button data-reasignar="${x.servicio.id}" data-doc="${esc(x.nombre)}">🔁 Reasignar</button></div>`
+          : '<div class="muted" style="margin-top:6px;width:100%">No hay otro doctor libre ni con espacio en su cola para reasignar.</div>';
+      })() : ''}
+    </div>`;
+  }).join('');
+  $('listaServicios').querySelectorAll('[data-reasignar]').forEach(b => b.onclick = async () => {
+    const sid = b.dataset.reasignar, sel = document.querySelector(`[data-rsel="${sid}"]`);
+    const nuevo = Number(sel && sel.value || 0);
+    if (!nuevo){ alert('Elige el doctor al que se reasigna.'); return; }
+    const nombreNuevo = sel.options[sel.selectedIndex].text.split(' · ')[0];
+    const atiende = sel.options[sel.selectedIndex].text.includes('atendiendo');
+    if (!confirm(`¿Reasignar el servicio #${sid} de ${b.dataset.doc} a ${nombreNuevo}?\n`
+      + (atiende ? `${nombreNuevo} está atendiendo otro servicio: este quedará EN COLA y pasará a él apenas termine.\n` : '')
+      + 'Se avisa a ambos doctores y al paciente.')) return;
+    serviciosBloqueado = true; b.disabled = true; setMsg('');
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${sid}/reasignar`, { proveedor_id: nuevo });
+    serviciosBloqueado = false;
+    if (!ok) setMsg(d.error || 'No se pudo reasignar el servicio');
+    else if (d.en_cola) alert('⏳ Servicio en cola: pasará al doctor apenas termine el que está atendiendo. Se le avisó.');
+    cargarMapa(); cargar();
+  });
+  $('listaServicios').querySelectorAll('[data-vconv]').forEach(b => b.onclick = () => verConversacion(Number(b.dataset.vconv)));
+  $('listaServicios').querySelectorAll('[data-sid]').forEach(b => b.onclick = async () => {
+    const quehace = b.dataset.txt.replace(/^\S+\s/, '');
+    if (!confirm(`¿${quehace} del servicio #${b.dataset.sid} (${b.dataset.doc})?`)) return;
+    serviciosBloqueado = true; b.disabled = true; setMsg('');
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${b.dataset.sid}/estado`, { estado: b.dataset.nuevo });
+    serviciosBloqueado = false;
+    if (!ok) setMsg(d.error || 'No se pudo actualizar el servicio');
+    cargarMapa(); cargar();
+  });
+}
+let serviciosBloqueado = false;
+
+async function cargarMapa(){
+  try{
+    const r = await MadAuth.fetch('/mad/empresa/ubicaciones', { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok) return;
+    capa.clearLayers(); ptsMapa = [];
+    const ocultos = {}, cuentas = {};
+    d.doctores.forEach(x => {
+      if (x.oculto){ ocultos[x.oculto] = (ocultos[x.oculto] || 0) + 1; return; }
+      const sin = x.minutos_senal == null || x.minutos_senal > 5;
+      const k = sin ? 'sin_senal' : (VISUAL[x.estado_visual] ? x.estado_visual : 'disponible');
+      cuentas[k] = (cuentas[k] || 0) + 1;
+      const etapa = (VISUAL[x.estado_visual] || VISUAL.disponible)[0];
+      L.marker([x.lat, x.lng], { icon: pin(x) })
+        .bindTooltip(`${esc(x.nombre)} · ${etapa}${x.servicio ? ' · servicio #' + x.servicio.id : ''} · señal hace ${x.minutos_senal} min`)
+        .addTo(capa);
+      ptsMapa.push([x.lat, x.lng]);
+    });
+    pintarLeyenda(cuentas);
+    pintarServicios(d.doctores);
+    const partes = Object.entries(ocultos).map(([k, n]) => `${n} ${OCULTO[k]}`);
+    $('notaMapa').textContent = (ptsMapa.length ? `${ptsMapa.length} doctores conectados en el mapa` : 'Ningún doctor conectado con ubicación visible')
+      + (partes.length ? ` · No se muestran: ${partes.join(', ')}` : '')
+      + ' · Se actualiza cada 15 segundos.';
+    if (!primerAjuste && ptsMapa.length){ map.fitBounds(L.latLngBounds(ptsMapa), { padding:[40, 40], maxZoom:15 }); primerAjuste = true; }
+  }catch(e){}
+}
+$('btnVerTodos').onclick = () => { if (ptsMapa.length) map.fitBounds(L.latLngBounds(ptsMapa), { padding:[40, 40], maxZoom:15 }); };
+
+/* ───────── Excel ───────── */
+$('btnExcel').onclick = async () => {
+  const b = $('btnExcel'); b.disabled = true; b.textContent = '⏳ Generando…'; setMsg('');
+  try{
+    const desde = $('fDesde').value, hasta = $('fHasta').value;
+    const r = await MadAuth.fetch(`/mad/empresa/exportar?desde=${desde}&hasta=${hasta}`);
+    if (!r.ok){ let d = {}; try { d = await r.json(); } catch (e) {} setMsg(d.error || 'No se pudo exportar'); return; }
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement('a');
+    a.href = url; a.download = `servicios_${desde}_${hasta}.xlsx`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }catch(e){ setMsg('Error de conexión al exportar'); }
+  finally{ b.disabled = false; b.textContent = '📥 Descargar Excel'; }
+};
+
+/* ───────── Editar doctor ───────── */
+let editandoId = null;
+
+function abrirEditar(id){
+  const x = doctoresMap[id]; if (!x) return;
+  editandoId = id;
+  $('eNombre').value = x.nombre;
+  $('eTelefono').value = String(x.telefono || '').replace(/^51/, '');
+  $('eTipo').value = x.tipo_servicio;
+  $('eCmp').value = x.cmp || '';
+  $('eUsuarioInfo').textContent = x.usuario ? `Usuario de acceso: @${x.usuario} (no se puede cambiar)` : '';
+  $('eError').textContent = '';
+  $('modalDoc').style.display = 'flex';
+}
+$('eCancelar').onclick = () => { $('modalDoc').style.display = 'none'; };
+$('formEditar').onsubmit = async (e) => {
+  e.preventDefault();
+  const btn = $('eGuardar'); btn.disabled = true; btn.textContent = 'Guardando…'; $('eError').textContent = '';
+  try{
+    const { ok, d } = await post(`/mad/empresa/doctores/${editandoId}/editar`, {
+      nombre: $('eNombre').value, telefono: $('eTelefono').value, cmp: $('eCmp').value, tipo_servicio: $('eTipo').value,
+    });
+    if (!ok){ $('eError').textContent = d.error || 'No se pudo guardar'; return; }
+    $('modalDoc').style.display = 'none';
+    cargar(); cargarMapa();
+  }catch(err){ $('eError').textContent = 'Error de conexión, intenta nuevamente'; }
+  finally{ btn.disabled = false; btn.textContent = 'Guardar cambios'; }
+};
+
+/* ───────── Usuarios de la empresa ───────── */
+function mostrarCredencialUsr(usuario, clave){
+  const box = $('credencialUsr');
+  box.innerHTML = '<b>Credenciales temporales</b> (se muestran una sola vez):<br>Usuario: <code id="uCU"></code><br>Clave: <code id="uCC"></code><br>' +
+    `<span class="muted">Ingresa en ${esc(location.origin)}/mad/empresa. Al entrar deberá cambiar la clave y configurar Google Authenticator.</span>`;
+  box.querySelector('#uCU').textContent = usuario;
+  box.querySelector('#uCC').textContent = clave;
+  box.style.display = 'block';
+}
+
+async function cargarUsuarios(){
+  try{
+    const r = await MadAuth.fetch('/mad/empresa/usuarios', { cache:'no-store' });
+    const d = await r.json();
+    if (!r.ok) return;
+    $('tUsuarios').innerHTML = d.usuarios.map(u => {
+      const estado = !u.activo ? '⛔ Inactivo' : u.bloqueado ? '🔒 Bloqueado'
+                   : u.totp_activo ? '🔐 2FA activo' : '⏳ Pendiente de primer ingreso';
+      const acciones = u.yo ? '<span class="muted">Eres tú</span>'
+        : `<button class="mini" data-ureset="${u.id}">Resetear acceso</button>
+           <button class="mini ${u.activo ? 'rojo' : ''}" data-uestado="${u.id}" data-activo="${u.activo ? 0 : 1}">${u.activo ? 'Desactivar' : 'Activar'}</button>`;
+      return `<tr><td><b>${esc(u.nombre)}${u.yo ? ' (tú)' : ''}</b><br><span class="muted">@${esc(u.usuario)}</span></td>
+        <td>${estado}</td>
+        <td class="muted">${u.ultimo_login ? new Date(u.ultimo_login).toLocaleString('es-PE') : '—'}</td>
+        <td>${acciones}</td></tr>`;
+    }).join('');
+
+    $('tUsuarios').querySelectorAll('[data-ureset]').forEach(b => b.onclick = async () => {
+      if (!confirm('¿Resetear la clave y Google Authenticator de este usuario? Deberá configurarlo de nuevo.')) return;
+      setMsg('');
+      const { ok, d } = await post(`/mad/empresa/usuarios/${b.dataset.ureset}/reset`);
+      if (ok) mostrarCredencialUsr(d.usuario, d.password_temporal); else setMsg(d.error || 'No se pudo resetear');
+      cargarUsuarios();
+    });
+    $('tUsuarios').querySelectorAll('[data-uestado]').forEach(b => b.onclick = async () => {
+      const activo = b.dataset.activo === '1';
+      if (!activo && !confirm('¿Desactivar a este usuario? Se cerrarán sus sesiones.')) return;
+      setMsg('');
+      const { ok, d } = await post(`/mad/empresa/usuarios/${b.dataset.uestado}/estado`, { activo });
+      if (!ok) setMsg(d.error || 'No se pudo actualizar');
+      cargarUsuarios();
+    });
+  }catch(e){}
+}
+
+$('btnNuevoUsr').onclick = () => {
+  const p = $('panelNuevoUsr'); p.style.display = p.style.display === 'none' ? 'block' : 'none';
+};
+$('formUsuario').onsubmit = async (e) => {
+  e.preventDefault(); setMsg('');
+  const { ok, d } = await post('/mad/empresa/usuarios', { nombre: $('uNombre').value, usuario: $('uUsuario').value });
+  if (!ok){ setMsg(d.error || 'No se pudo crear el usuario'); return; }
+  mostrarCredencialUsr(d.usuario, d.password_temporal);
+  e.target.reset();
+  cargarUsuarios();
+};
+
+/* ───────── Eventos e inicio ───────── */
+$('btnVer').onclick = cargar;
+$('btnRefrescar').onclick = () => { cargar(); cargarMapa(); cargarUsuarios(); };
+document.querySelectorAll('[data-r]').forEach(b => b.onclick = () => fijarRango(b.dataset.r));
+document.addEventListener('visibilitychange', () => { if (!document.hidden){ cargar(); cargarMapa(); cargarOfertas(); } });
+
+/* ───────── Ofertas: aceptar y asignar doctor ───────── */
+let ofertasPrevias = new Set();
+let recordatoriosPrevios = null;
+let programadosPrevios = null;   // null = primera carga (no suena por lo que ya estaba)
+// Ajustes del aviso: los fija Sanitas desde el monitor; el volumen lo puede regular cada empresa en su equipo (se guarda en este navegador)
+let alarmaCfg = { activa: true, volumen: 8, sirena: true, continua: true };
+function volumenLocal(){ try { const v = Number(localStorage.getItem('mad_alarma_vol')); return v >= 1 && v <= 10 ? v : null; } catch (e) { return null; } }
+function cfgAlarmaEfectiva(){ return Object.assign({}, alarmaCfg, { volumen: volumenLocal() || alarmaCfg.volumen }); }
+let _ctrlVolListo = false;
+function iniciarControlVolumen(){
+  const rng = $('volAlarma'); if (!rng) return;
+  if (!_ctrlVolListo) {
+    _ctrlVolListo = true;
+    rng.oninput = () => {
+      try { localStorage.setItem('mad_alarma_vol', rng.value); } catch (e) {}
+      $('volTxt').textContent = rng.value; alarmaVolumen(rng.value);
+    };
+    $('btnProbarSonido').onclick = () => { activarSonido(); alarmaIniciar(Object.assign(cfgAlarmaEfectiva(), { continua: false }), 3); };
+  }
+  if (document.activeElement !== rng) { rng.value = volumenLocal() || alarmaCfg.volumen; $('volTxt').textContent = rng.value; }
+  const caja = $('cajaVolumen'); if (caja) caja.style.display = alarmaCfg.activa ? 'flex' : 'none';
+}
+let ofertasBloqueadas = false;     // mientras se elige doctor no se redibuja el panel
+// ── Aviso sonoro: sirena (o pitidos) con volumen configurable. El navegador exige un toque previo del usuario ──
+let ctxAudio = null, alarmaNodos = null, alarmaTimer = null, alarmaPitidos = null, alarmaCerradaPorTiempo = false, alarmaVol = 0.8;
+function _ctx(){
+  try {
+    if (!ctxAudio) ctxAudio = new (window.AudioContext || window.webkitAudioContext)();
+    return ctxAudio;
+  } catch (e) { return null; }
+}
+function _avisoSonido(){
+  const b = document.getElementById('avisoSonido'); if (!b) return;
+  b.style.display = (ctxAudio && ctxAudio.state === 'running') ? 'none' : 'block';
+}
+function activarSonido(){
+  const c = _ctx(); if (!c) return;
+  const fin = () => { _avisoSonido(); };
+  try { const r = c.resume(); if (r && r.then) r.then(fin, fin); else fin(); } catch (e) { fin(); }
+  try { const o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.0001; o.connect(g); g.connect(c.destination); o.start(); o.stop(c.currentTime + 0.05); } catch (e) {}
+}
+['pointerdown', 'touchstart', 'keydown', 'click'].forEach(ev => document.addEventListener(ev, activarSonido, { passive: true }));
+// Nivel 1..10 → ganancia. De 5 a 10 igual que antes (0.5 a 1.0); de 1 a 4 baja mucho más (nivel 1 = 0.01, casi inaudible pero no mudo).
+const _gananciaVol = v => {
+  const n = Math.max(1, Math.min(10, Number(v) || 8));
+  return n >= 5 ? 0.1 + 0.9 * (n - 1) / 9 : 0.5 * Math.pow(0.02, (5 - n) / 4);
+};
+function alarmaSonando(){ return !!(alarmaNodos || alarmaPitidos); }
+function alarmaVolumen(v){ alarmaVol = _gananciaVol(v); if (alarmaNodos) { try { alarmaNodos.master.gain.value = alarmaVol; } catch (e) {} } }
+function alarmaDetener(){
+  if (alarmaTimer) { clearTimeout(alarmaTimer); alarmaTimer = null; }
+  if (alarmaPitidos) { clearInterval(alarmaPitidos); alarmaPitidos = null; }
+  if (alarmaNodos) {
+    const n = alarmaNodos; alarmaNodos = null;
+    try { n.master.gain.setTargetAtTime(0, ctxAudio.currentTime, 0.03); n.o.stop(ctxAudio.currentTime + 0.25); n.lfo.stop(ctxAudio.currentTime + 0.25); } catch (e) {}
+  }
+}
+/** cfg = {volumen 1..10, sirena, continua}. Continua: suena hasta alarmaDetener() (tope de seguridad 10 min). */
+function alarmaIniciar(cfg, segundos){
+  const c = _ctx(); if (!c) return;
+  alarmaDetener();
+  alarmaCerradaPorTiempo = false;
+  try { if (c.state !== 'running') c.resume(); } catch (e) {}
+  alarmaVol = _gananciaVol(cfg.volumen);
+  try {
+    if (cfg.sirena) {
+      // Sirena: onda cuadrada que sube y baja entre ~900 y ~2800 Hz (zona donde más sensible es el oído y mejor suenan los parlantes)
+      const master = c.createGain(); master.gain.value = alarmaVol; master.connect(c.destination);
+      const o = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain();
+      o.type = 'square'; o.frequency.value = 1850;
+      lfo.type = 'sine'; lfo.frequency.value = 0.9; lg.gain.value = 950;
+      lfo.connect(lg); lg.connect(o.frequency); o.connect(master);
+      o.start(); lfo.start();
+      alarmaNodos = { o, lfo, master };
+    } else {
+      let i = 0;
+      const pitar1 = () => {
+        const t = c.currentTime + 0.02, o = c.createOscillator(), g = c.createGain();
+        o.type = 'square'; o.frequency.value = (i++ % 2) ? 1175 : 880;
+        g.gain.setValueAtTime(alarmaVol, t); g.gain.setValueAtTime(alarmaVol, t + 0.3); g.gain.linearRampToValueAtTime(0.0001, t + 0.34);
+        o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.36);
+      };
+      pitar1(); alarmaPitidos = setInterval(pitar1, 500);
+    }
+  } catch (e) { return; }
+  const seg = segundos || (cfg.continua ? 600 : 6);
+  alarmaTimer = setTimeout(() => { alarmaDetener(); alarmaCerradaPorTiempo = true; }, seg * 1000);
+  setTimeout(_avisoSonido, 300);
+}
+function pintarRecordatorios(lista){
+  const ids = new Set(lista.map(x => x.solicitud_id));
+  const nuevo = recordatoriosPrevios !== null && [...ids].some(i => !recordatoriosPrevios.has(i));
+  const primera = recordatoriosPrevios === null && ids.size > 0;
+  if ((nuevo || primera) && alarmaCfg.activa){
+    try { if (navigator.vibrate) navigator.vibrate([300,150,300,150,300]); } catch (e) {}
+    try { alarmaIniciar(Object.assign({}, cfgAlarmaEfectiva(), { continua:false })); } catch (e) {}
+  }
+  recordatoriosPrevios = ids;
+  $('panelRecordatorios').style.display = lista.length ? 'block' : 'none';
+  const nom = t => t === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio';
+  const hora = iso => new Date(iso).toLocaleTimeString('es-PE', { hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' });
+  $('listaRecordatorios').innerHTML = lista.map(x => `
+    <div style="border:1px solid #e3b4ad;background:#fff;border-radius:8px;padding:10px;margin-bottom:8px">
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · 🕐 <b>${esc(hora(x.programada_para))}</b>
+      <span style="color:#C0392B;font-weight:700">${x.minutos != null && x.minutos >= 0 ? ' · en ' + x.minutos + ' min' : ' · ya es la hora'}</span>
+      <div class="muted">${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}</div>
+      <div style="margin-top:4px">${x.tiene_doctor
+        ? '👨‍⚕️ Doctor: <b>' + esc(x.doctor) + '</b>' + (x.doctor_telefono ? ' · 📞 ' + esc(x.doctor_telefono) : '')
+        : '<b style="color:#C0392B">⚠️ Aún no elegiste doctor. Elígelo en "Servicios programados".</b>'}</div>
+      <div style="margin-top:6px"><button class="btn" data-rec-ok="${x.solicitud_id}">✅ Ya avisé al doctor</button></div>
+    </div>`).join('');
+  document.querySelectorAll('[data-rec-ok]').forEach(btn => btn.onclick = async () => {
+    btn.disabled = true;
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${btn.dataset.recOk}/recordatorio-ok`);
+    if (!ok){ alert(d.error || 'No se pudo confirmar'); btn.disabled = false; return; }
+    cargarOfertas();
+  });
+}
+
+function pintarProgramados(lista){
+  const ids = new Set(lista.map(x => x.solicitud_id));
+  const nuevo = programadosPrevios !== null && [...ids].some(i => !programadosPrevios.has(i));
+  if (nuevo && alarmaCfg.activa){
+    try { if (navigator.vibrate) navigator.vibrate([200,100,200]); } catch (e) {}
+    try { alarmaIniciar(Object.assign({}, cfgAlarmaEfectiva(), { continua:false })); } catch (e) {}   // aviso corto, sin sirena continua
+  }
+  programadosPrevios = ids;
+  $('panelProgramados').style.display = lista.length ? 'block' : 'none';
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#listaProgramados')) return;   // no pisar el desplegable mientras el usuario elige
+  const nom = t => t === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio';
+  const fh = iso => new Date(iso).toLocaleString('es-PE', { weekday:'short', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', timeZone:'America/Lima' });
+  $('listaProgramados').innerHTML = lista.map(x => `
+    <div style="border:1px solid #cfd8e3;border-radius:8px;padding:10px;margin-bottom:8px">
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · 📅 <b>${esc(fh(x.programada_para))}</b> · ${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}
+      ${PAC(x)}
+      <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <select data-prog-sel="${x.solicitud_id}" style="padding:7px;border:1px solid #ccc;border-radius:6px;min-width:200px">
+          <option value="">— Elegir doctor —</option>
+          ${x.doctores.map(dc => `<option value="${dc.id}"${dc.id === x.proveedor_reservado_id ? ' selected' : ''}>${esc(dc.nombre)}${dc.en_linea ? ' · en línea' : ''}</option>`).join('')}
+        </select>
+        <button class="btn" data-prog-asignar="${x.solicitud_id}">${x.proveedor_reservado_id ? 'Cambiar doctor' : 'Asignar doctor'}</button>
+        ${x.proveedor_reservado_id ? `<button class="btn sec" data-prog-quitar="${x.solicitud_id}">Quitar</button>` : ''}
+      </div>
+      <div class="muted" style="margin-top:4px">${x.proveedor_reservado ? '✅ Doctor elegido: <b>' + esc(x.proveedor_reservado) + '</b>' : '⚠️ Aún sin doctor. Si llega la hora y no eliges, el servicio te aparecerá como urgente por asignar.'}</div>
+    </div>`).join('');
+  document.querySelectorAll('[data-prog-asignar],[data-prog-quitar]').forEach(btn => btn.onclick = async () => {
+    const sid = btn.dataset.progAsignar || btn.dataset.progQuitar;
+    const pid = btn.dataset.progQuitar ? null : Number(document.querySelector(`[data-prog-sel="${sid}"]`).value || 0);
+    if (btn.dataset.progAsignar && !pid){ alert('Elige un doctor.'); return; }
+    ofertasBloqueadas = true;
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${sid}/asignar-programado`, { proveedor_id: pid });
+    ofertasBloqueadas = false;
+    if (!ok) alert(d.error || 'No se pudo guardar');
+    cargarOfertas();
+  });
+}
+const BADGE_PED = x => (x && x.requiere_pediatra) ? ' <span style="background:#7b3fa0;color:#fff;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:700">👶 PEDIATRA</span>' : '';
+let rechazandoOferta = null;
+function abrirRechazo(ofertaId, resumen){
+  rechazandoOferta = ofertaId;
+  $('rzResumen').textContent = resumen || '';
+  $('rzMotivo').value = 'sin_unidades'; $('rzHora').value = ''; $('rzError').textContent = '';
+  $('modalRechazo').style.display = 'flex';
+}
+$('rzCancelar').onclick = () => { $('modalRechazo').style.display = 'none'; rechazandoOferta = null; };
+$('rzConfirmar').onclick = async () => {
+  if (!rechazandoOferta) return;
+  const b = $('rzConfirmar'); b.disabled = true; $('rzError').textContent = '';
+  ofertasBloqueadas = true;
+  const { ok, d } = await post(`/mad/empresa/ofertas/${rechazandoOferta}/rechazar`, { motivo: $('rzMotivo').value, disponible_hora: $('rzHora').value });
+  ofertasBloqueadas = false; b.disabled = false;
+  if (!ok){ $('rzError').textContent = d.error || 'No se pudo registrar'; return; }
+  $('modalRechazo').style.display = 'none'; rechazandoOferta = null;
+  cargarOfertas();
+};
+const mmss = n => `${Math.floor(n / 60)}:${p2(n % 60)}`;
+async function cargarOfertas(){
+  if (ofertasBloqueadas) return;
+  let d;
+  try {
+    const r = await MadAuth.fetch('/mad/empresa/ofertas', { cache:'no-store' });
+    if (!r.ok) return;
+    d = await r.json();
+  } catch (e) { return; }
+  const nom = t => t === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio';
+  const cuando = x => x.programada_para ? ` · 📅 ${new Date(x.programada_para).toLocaleString('es-PE', {day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit'})}` : '';
+  const ids = new Set(d.pendientes.map(x => 'o' + x.oferta_id).concat(d.por_asignar.map(x => 's' + x.solicitud_id)));
+  alarmaCfg = d.alarma || alarmaCfg;
+  iniciarControlVolumen();
+  const hayNuevo = [...ids].some(i => !ofertasPrevias.has(i));
+  if (hayNuevo) { try { if (navigator.vibrate) navigator.vibrate([300,150,300]); } catch (e) {} }
+  if (!alarmaCfg.activa || !ids.size) { alarmaDetener(); alarmaCerradaPorTiempo = false; }
+  else if (hayNuevo || (alarmaCfg.continua && !alarmaSonando() && !alarmaCerradaPorTiempo)) alarmaIniciar(cfgAlarmaEfectiva());
+  ofertasPrevias = ids;
+  $('panelOfertas').style.display = ids.size ? 'block' : 'none';
+  const a = d.pendientes.map(x => `
+    <div style="border:1px solid #ddd;border-radius:8px;padding:10px;margin-bottom:8px">
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · ${esc(x.distrito || 'Zona no especificada')}${cuando(x)}
+      <div>📍 ${esc(x.direccion || 'Sin dirección')} — <b>${esc(x.distrito || '')}</b>${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}</div>
+      ${PAC(x)}
+      <div class="muted">${x.doctor_mas_cercano_km != null ? `Tu doctor disponible más cercano está a ${x.doctor_mas_cercano_km} km · ` : ''}Responde en ${mmss(x.segundos_restantes)}</div>
+      <div style="margin-top:6px"><button class="ob si" data-acepta="${x.oferta_id}">✅ Aceptar</button>
+      <button class="ob no" data-rechaza="${x.oferta_id}" data-resumen="${esc(nom(x.tipo) + ' · ' + (x.distrito || ''))}">🚫 No aceptar</button></div>
+    </div>`).join('');
+  const b = d.por_asignar.map(x => `
+    <div style="border:2px solid #2E9E5B;border-radius:8px;padding:10px;margin-bottom:8px">
+      <b>${nom(x.tipo)}</b>${BADGE_PED(x)} · ${esc(x.direccion || '')} ${esc(x.distrito || '')}${x.referencia ? ' · Ref: ' + esc(x.referencia) : ''}${cuando(x)}
+      ${PAC(x)}
+      <div class="muted"><b>Asigna un doctor</b> — te quedan ${mmss(x.segundos_restantes)}; si no, el servicio pasa a otra empresa. Si eliges uno fuera de línea, le llega SMS y debe abrir la app y conectarse. Si eliges uno que está atendiendo (⏳), el servicio queda en su cola y pasa a él apenas termine (máximo ${MAX_COLA} en espera).</div>
+      <div style="margin-top:6px">${x.doctores.length ? x.doctores.map(dc =>
+        `<button class="ob ${dc.atendiendo ? 'cola' : (dc.en_linea ? 'si' : 'gris')}" data-asigna="${x.solicitud_id}" data-doc="${dc.id}" data-atiende="${dc.atendiendo ? 1 : 0}">${dc.atendiendo ? '⏳' : '👨‍⚕️'} ${esc(dc.nombre)}${dc.atendiendo ? ' · atendiendo' + (dc.en_cola ? ' · ' + dc.en_cola + ' en cola' : '') + (dc.km != null ? ' · ' + dc.km + ' km' : '') : (dc.en_linea ? (dc.km != null ? ' · ' + dc.km + ' km' : '') : ' · fuera de línea')}</button>`).join('')
+        : '<b style="color:#c0392b">Ninguno de tus doctores está libre ni tiene espacio en su cola ahora.</b>'}</div>
+    </div>`).join('');
+  $('listaOfertas').innerHTML = a + b;
+  pintarProgramados(d.programados || []);
+  pintarRecordatorios(d.recordatorios || []);
+  document.querySelectorAll('[data-acepta]').forEach(btn => btn.onclick = async () => {
+    ofertasBloqueadas = true;
+    const { ok, d } = await post(`/mad/empresa/ofertas/${btn.dataset.acepta}/aceptar`);
+    ofertasBloqueadas = false;
+    if (!ok) alert(d.error || 'No se pudo');
+    cargarOfertas();
+  });
+  document.querySelectorAll('[data-rechaza]').forEach(btn => btn.onclick = () => abrirRechazo(btn.dataset.rechaza, btn.dataset.resumen));
+  document.querySelectorAll('[data-asigna]').forEach(btn => btn.onclick = async () => {
+    const nombreDoc = btn.textContent.replace('👨‍⚕️', '').replace('⏳', '').split(' · ')[0].trim();
+    if (!confirm(btn.dataset.atiende === '1'
+      ? `${nombreDoc} está atendiendo otro servicio.\n¿Dejar este servicio EN COLA de ${nombreDoc}? Pasará a él apenas termine el actual.`
+      : `¿Asignar este servicio a ${btn.textContent.replace('👨‍⚕️', '').trim()}?`)) return;
+    ofertasBloqueadas = true;
+    const { ok, d } = await post(`/mad/empresa/solicitudes/${btn.dataset.asigna}/asignar`, { proveedor_id: Number(btn.dataset.doc) });
+    ofertasBloqueadas = false;
+    if (!ok) alert(d.error || 'No se pudo asignar');
+    else alert(d.en_cola ? '⏳ Servicio en cola: pasará al doctor apenas termine el que está atendiendo. Se le avisó.'
+                         : '✅ Servicio asignado. El doctor fue avisado.');
+    cargarOfertas(); cargar(); cargarMapa();
+  });
+}
+
+(async () => {
+  const sesion = await MadAuth.iniciar({ rol:'empresa', titulo:'Portal de empresas' });
+  $('quien').textContent = sesion.nombre;
+  $('btnSalir').onclick = () => MadAuth.cerrarSesion();
+  fijarRango('mes');
+  cargarMapa();
+  cargarUsuarios();
+  cargarOfertas();
+  setInterval(cargarOfertas, 5000);
+  setInterval(cargar, 30000);
+  setInterval(cargarMapa, 15000);
+})();
+</script>
+</body>
+</html>

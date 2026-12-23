@@ -482,7 +482,9 @@ function pintarServicios(docs){
       <div><b>${esc(x.nombre)}</b> · <span style="color:${v[1]};font-weight:700">${v[0]}</span><br>
         <span class="muted">Servicio #${x.servicio.id} · ${x.servicio.tipo === 'AMBULANCIA' ? 'Ambulancia' : 'Médico a domicilio'}</span>${BADGE_PED(x.servicio)}
         <div style="margin-top:3px">📍 ${esc(x.servicio.direccion || 'Sin dirección')} — <b>${esc(x.servicio.distrito || '')}</b>${x.servicio.referencia ? '<br><span class="muted">Ref: ' + esc(x.servicio.referencia) + '</span>' : ''}</div>
-        ${PAC(x.servicio)}</div>
+        ${PAC(x.servicio)}
+        ${x.servicio.cierre_alerta_en ? '<div style="margin-top:3px;padding:3px 7px;border-radius:6px;background:#fdecea;color:#a12622;font-size:12.5px">⏰ <b>Posible término:</b> el doctor no respondió si sigue con el paciente</div>'
+          : (x.servicio.cierre_pregunta_en ? '<div style="margin-top:3px;padding:3px 7px;border-radius:6px;background:#f1f3f4;color:#5f6b72;font-size:12.5px">❓ Se le preguntó al doctor si sigue con el paciente</div>' : '')}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button style="background:#fff;color:var(--navy);border:1px solid var(--border)" data-vconv="${x.servicio.id}">💬 Conversación</button>
         ${sig ? `<button data-sid="${x.servicio.id}" data-nuevo="${sig[0]}" data-doc="${esc(x.nombre)}" data-txt="${sig[1]}">${sig[1]}</button>` : ''}

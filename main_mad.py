@@ -74,7 +74,7 @@ RADIO_MAXIMO_METROS = 40000     # radios de búsqueda: 5, 12.5, 20, 27.5, 35 y 4
 ESPERA_REINTENTO_SIN_PROVEEDOR_SEGUNDOS = 45   # menor que el intervalo del scheduler (60 s)
 MAD_ALERTA_CELULARES = [c.strip() for c in os.environ.get("MAD_ALERTA_CELULARES", "").split(",") if c.strip()]
 # Cambiar este valor (y APP_VERSION en proveedor.html) cada vez que se publique una versión nueva del panel
-MAD_APP_VERSION = "2026-12-23.3"
+MAD_APP_VERSION = "2026-12-23.4"
 # Ubicación vieja tolerada: un doctor "disponible" recibe ofertas según su ÚLTIMA posición conocida mientras
 # no pase de este tiempo; pasado esto se desconecta solo. Con avisos push el doctor no necesita tener la app abierta.
 MAD_APK_VERSION = os.environ.get("MAD_APK_VERSION", "1.0")      # versión vigente de la app Android (APK)
@@ -86,7 +86,17 @@ MAD_OFERTA_LINK_AL_PANEL = True    # True: el SMS de oferta lleva al panel (/pro
 # Tiempo estimado de llegada
 VELOCIDAD_DEFAULT_KMH = 22
 MINUTOS_PREPARACION = 5
-MIN_MUESTRAS_CALIBRACION = 5
+ETA_POSICION_MAX_MIN = int(os.environ.get("MAD_ETA_POSICION_MAX_MIN", "10"))   # posición del doctor más vieja que esto: no se muestra ETA
+ETA_DISTANCIA_MAX_KM = float(os.environ.get("MAD_ETA_DISTANCIA_MAX_KM", "40")) # más lejos que esto: dato absurdo, no se muestra ETA
+MIN_MUESTRAS_CALIBRACION = 5          # (ya no se usa: ver ETA_MIN_VIAJES_VALIDOS)
+# Calibración v2 del tiempo de llegada: una velocidad global (mediana de todos los viajes válidos) que cada hora ajusta
+# según sus propios viajes, con más peso mientras más viajes tenga. Así sirve desde pocos datos y mejora sola.
+ETA_MIN_VIAJES_VALIDOS = 10           # sin al menos estos viajes válidos no se calibra (queda 22 km/h)
+ETA_PESO_HORA = 8                     # una hora con n viajes pesa n/(n+8) frente a la velocidad global
+ETA_RECALIBRAR_CADA_HORAS = 24
+ETA_KM_MAX = 40                       # más lejos es casi seguro una posición vieja del doctor, no un viaje real
+ETA_KMH_RANGO = (3, 60)               # velocidad en línea recta fuera de este rango = dato malo
+_eta_ultimo_intento = [0.0]
 MAX_CAMBIOS_MEDICO = 1
 
 # Cancelación y liberación
@@ -168,6 +178,17 @@ MAD_UBICACION_MAX_MIN = 30
 # Llegada automática: si el doctor ('en_camino') reporta dos posiciones seguidas a menos de estos metros del punto del
 # cliente, el servicio pasa solo a 'llego'. 0 la desactiva.
 MAD_LLEGADA_AUTO_METROS = int(os.environ.get("MAD_LLEGADA_AUTO_METROS", "100"))
+# Seguimiento de la atención (todo ajustable por variable de entorno; 0 desactiva cada regla):
+#  - 'llego' pasa solo a 'en_atencion' si el doctor sigue en el punto del paciente tras estos minutos
+MAD_EN_ATENCION_AUTO_MIN = int(os.environ.get("MAD_EN_ATENCION_AUTO_MIN", "3"))
+#  - a los X min de haber llegado se le pregunta si sigue con el paciente (duración típica de un servicio)
+MAD_PREGUNTA_CIERRE_MIN = int(os.environ.get("MAD_PREGUNTA_CIERRE_MIN", "30"))
+#  - si responde "sigo", se le vuelve a preguntar tras estos minutos
+MAD_PREGUNTA_REPETIR_MIN = int(os.environ.get("MAD_PREGUNTA_REPETIR_MIN", "15"))
+#  - si no responde en estos minutos: se avisa a monitor y empresa; y si además se alejó del domicilio, se finaliza solo
+MAD_CIERRE_SIN_RESPUESTA_MIN = int(os.environ.get("MAD_CIERRE_SIN_RESPUESTA_MIN", "15"))
+MAD_CIERRE_ALEJADO_METROS = int(os.environ.get("MAD_CIERRE_ALEJADO_METROS", "300"))
+MAD_CIERRE_AUTO = os.environ.get("MAD_CIERRE_AUTO", "1") == "1"      # "0" = nunca finalizar solo (solo avisar)
 MAD_EXCEL_MAX_FILAS = 20000
 
 # Día (hora de Lima) en que se finalizó el servicio.
@@ -1388,50 +1409,103 @@ def _calcular_eta_min(cur, distancia_m, estado):
     return max(1, round(minutos))
 
 
+def _rango_eta(eta_min):
+    """Rango honesto en vez de un número exacto: -20 % / +30 %, redondeado a 5 min (mínimo 10 min de ancho).
+    Ej.: 26 → (20, 35); 8 → (5, 15)."""
+    if eta_min is None:
+        return None, None
+    desde = max(5, int((eta_min * 0.8) // 5) * 5)
+    hasta = int(-(-(eta_min * 1.3) // 5) * 5)
+    if hasta - desde < 10:
+        hasta = desde + 10
+    return desde, hasta
+
+
+def _eta_confiable(dist_m, pos_edad_min):
+    """False si la posición del doctor está vieja o la distancia es absurda (no se debe mostrar ETA)."""
+    if dist_m is None or pos_edad_min is None:
+        return False
+    if float(dist_m) / 1000.0 > ETA_DISTANCIA_MAX_KM:
+        return False
+    return float(pos_edad_min) <= ETA_POSICION_MAX_MIN
+
+
+def _recalibrar_velocidades(cur):
+    """Velocidad efectiva (línea recta ÷ tiempo real) de los últimos 60 días. Descarta datos malos (menos de 2 min o
+    más de 2 h, menos de 300 m o más de 40 km, velocidades imposibles). NO hace commit.
+    Cada hora = velocidad global ajustada por los viajes de esa hora: (n·mediana_hora + 8·global) / (n + 8)."""
+    cur.execute("""
+        WITH viajes AS (
+            SELECT EXTRACT(HOUR FROM en_camino_en AT TIME ZONE 'America/Lima')::int AS hora,
+                   ST_Distance(en_camino_ubicacion, origen) / 1000.0            AS km,
+                   EXTRACT(EPOCH FROM (llego_en - en_camino_en)) / 3600.0        AS horas
+            FROM solicitudes
+            WHERE en_camino_en IS NOT NULL AND llego_en IS NOT NULL
+              AND en_camino_ubicacion IS NOT NULL
+              AND en_camino_en > NOW() - INTERVAL '60 days'
+        ),
+        validos AS (
+            SELECT hora, km / horas AS kmh
+            FROM viajes
+            WHERE km >= 0.3 AND km <= %s
+              AND horas BETWEEN (2.0 / 60) AND 2
+              AND km / horas BETWEEN %s AND %s
+        )
+        SELECT hora, PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY kmh), COUNT(*)
+        FROM validos GROUP BY ROLLUP (hora)
+    """, (ETA_KM_MAX, ETA_KMH_RANGO[0], ETA_KMH_RANGO[1]))
+    por_hora, global_kmh, global_n = {}, None, 0
+    for hora, kmh, n in cur.fetchall():
+        if hora is None:
+            if kmh is not None:                              # fila de totales del ROLLUP (sin viajes válidos viene vacía)
+                global_kmh, global_n = float(kmh), int(n)
+        else:
+            por_hora[int(hora)] = (float(kmh), int(n))
+    if global_kmh is None or global_n < ETA_MIN_VIAJES_VALIDOS:
+        return {"calibrado": False, "viajes_validos": global_n, "minimo": ETA_MIN_VIAJES_VALIDOS, "horas_actualizadas": []}
+    horas = []
+    for hora in range(24):
+        kmh_h, n = por_hora.get(hora, (global_kmh, 0))
+        kmh = (n * kmh_h + ETA_PESO_HORA * global_kmh) / (n + ETA_PESO_HORA)
+        cur.execute("UPDATE mad_velocidad_hora SET kmh = %s, muestras = %s, actualizado_en = NOW() WHERE hora = %s",
+                    (round(kmh, 1), n, hora))
+        horas.append({"hora": hora, "kmh": round(kmh, 1), "muestras": n})
+    return {"calibrado": True, "viajes_validos": global_n, "kmh_global": round(global_kmh, 1), "horas_actualizadas": horas}
+
+
 @con_log_errores
 def handle_recalibrar_eta(request):
-    """Velocidad efectiva (línea recta / tiempo real) por hora del día, mediana de 60 días."""
+    """Recalcula las velocidades por hora (ver _recalibrar_velocidades). Lo llama el scheduler, y además corre solo cada 24 h."""
     conn = get_connection(); cur = conn.cursor()
     try:
-        cur.execute("""
-            WITH viajes AS (
-                SELECT EXTRACT(HOUR FROM en_camino_en AT TIME ZONE 'America/Lima')::int AS hora,
-                       ST_Distance(en_camino_ubicacion, origen) / 1000.0            AS km,
-                       EXTRACT(EPOCH FROM (llego_en - en_camino_en)) / 3600.0        AS horas
-                FROM solicitudes
-                WHERE en_camino_en IS NOT NULL AND llego_en IS NOT NULL
-                  AND en_camino_ubicacion IS NOT NULL
-                  AND en_camino_en > NOW() - INTERVAL '60 days'
-            ),
-            validos AS (
-                SELECT hora, km / horas AS kmh
-                FROM viajes
-                WHERE km >= 0.3
-                  AND horas BETWEEN (2.0 / 60) AND 2
-                  AND km / horas BETWEEN 3 AND 80
-            )
-            SELECT hora,
-                   PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY kmh) AS kmh_mediana,
-                   COUNT(*) AS muestras
-            FROM validos
-            GROUP BY hora
-        """)
-        filas = cur.fetchall()
-
-        actualizadas = []
-        for hora, kmh, muestras in filas:
-            if muestras >= MIN_MUESTRAS_CALIBRACION:
-                cur.execute("""
-                    UPDATE mad_velocidad_hora
-                    SET kmh = %s, muestras = %s, actualizado_en = NOW()
-                    WHERE hora = %s
-                """, (round(float(kmh), 1), muestras, hora))
-                actualizadas.append({"hora": hora, "kmh": round(float(kmh), 1), "muestras": muestras})
+        resultado = _recalibrar_velocidades(cur)
         conn.commit()
     finally:
         cur.close(); conn.close()
+    return (json.dumps(resultado, ensure_ascii=False), 200, HEADERS)
 
-    return (json.dumps({"horas_actualizadas": actualizadas}, ensure_ascii=False), 200, HEADERS)
+
+def _recalibrar_eta_si_toca():
+    """Aprovecha el scheduler de timeouts (corre cada minuto): si la calibración tiene más de 24 h, la recalcula.
+    Nunca rompe al que la llama; como máximo un intento por hora y por instancia."""
+    ahora = time.time()
+    if ahora - _eta_ultimo_intento[0] < 3600:
+        return
+    _eta_ultimo_intento[0] = ahora
+    try:
+        conn = get_connection(); cur = conn.cursor()
+        try:
+            cur.execute("""SELECT COALESCE(MAX(actualizado_en), 'epoch'::timestamptz) < NOW() - make_interval(hours => %s)
+                           FROM mad_velocidad_hora""", (ETA_RECALIBRAR_CADA_HORAS,))
+            if cur.fetchone()[0]:
+                r = _recalibrar_velocidades(cur)
+                conn.commit()
+                logging.info(f"[MAD] recalibración automática del tiempo de llegada: {r.get('calibrado')} "
+                             f"({r.get('viajes_validos')} viajes válidos, global {r.get('kmh_global')} km/h)")
+        finally:
+            cur.close(); conn.close()
+    except Exception as e:
+        logging.warning(f"[MAD] recalibración automática del tiempo de llegada: {e}")
 
 
 # ═════════════════════════════════════════════════════════════
@@ -2537,8 +2611,14 @@ def handle_pwa_manifest(request):
 
 
 def handle_pwa_sw(request):
-    with open(os.path.join(BASE_DIR, "static", "proveedor-sw.js"), encoding="utf-8") as f:
-        return (f.read(), 200, {"Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache"})
+    try:
+        with open(os.path.join(BASE_DIR, "static", "proveedor-sw.js"), encoding="utf-8") as f:
+            return (f.read(), 200, {"Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache",
+                                    "Service-Worker-Allowed": "/"})
+    except FileNotFoundError:
+        # si el archivo no se desplegó, no es un error del servidor: 404 simple (la app lo ignora)
+        logging.warning("[MAD] falta static/proveedor-sw.js en el despliegue")
+        return ("// service worker no disponible", 404, {"Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-cache"})
 
 
 # ═════════════════════════════════════════════════════════════
@@ -2697,7 +2777,8 @@ def obtener_estado_tracking(tracking_token):
                    ST_Distance(pe.ubicacion, s.origen), COALESCE(s.cambios_medico, 0),
                    s.programada_para, s.origen_referencia, s.contacto_nombre, s.contacto_telefono,
                    COALESCE(s.reprogramaciones, 0), s.creado_en,
-                   p.cmp, em.nombre, s.id, (s.empresa_aceptada_en IS NOT NULL), (s.en_cola_desde IS NOT NULL)
+                   p.cmp, em.nombre, s.id, (s.empresa_aceptada_en IS NOT NULL), (s.en_cola_desde IS NOT NULL),
+                   EXTRACT(EPOCH FROM (NOW() - pe.actualizado_en)) / 60.0
             FROM solicitudes s
             LEFT JOIN proveedores p ON p.id = s.proveedor_id
             LEFT JOIN mad_empresas em ON em.id = p.empresa_id
@@ -2710,7 +2791,7 @@ def obtener_estado_tracking(tracking_token):
 
         (estado, tipo, plng, plat, olng, olat, nombre, direccion, distrito, dist_m, cambios_medico,
          programada_para, referencia, contacto_nombre, contacto_telefono, n_repro, creado_en,
-         prov_cmp, prov_empresa, sol_id, empresa_confirmo, en_cola) = row
+         prov_cmp, prov_empresa, sol_id, empresa_confirmo, en_cola, pos_edad_min) = row
 
         # Marca para el monitor: el cliente abrió el enlace de seguimiento (la página consulta esto cada pocos segundos,
         # por eso la hora de "última vez" se actualiza como máximo una vez por minuto)
@@ -2726,8 +2807,14 @@ def obtener_estado_tracking(tracking_token):
             logging.warning(f"[MAD] marca de enlace de seguimiento abierto: {e}")
 
         eta_min = None
+        eta_desde = eta_hasta = None
+        eta_oculto = False
         if estado in ('asignado', 'en_camino') and dist_m is not None and not en_cola:
-            eta_min = _calcular_eta_min(cur, dist_m, estado)
+            if _eta_confiable(dist_m, pos_edad_min):
+                eta_min = _calcular_eta_min(cur, dist_m, estado)
+                eta_desde, eta_hasta = _rango_eta(eta_min)
+            else:
+                eta_oculto = True       # posición vieja o distancia absurda: mejor no prometer un tiempo
         novedades = _listar_novedades(cur, sol_id) if estado in ESTADOS_NOVEDAD else []
         mis_mensajes = _listar_mensajes_cliente(cur, sol_id) if estado in ESTADOS_NOVEDAD else []
         encuesta_respondida = False
@@ -2759,6 +2846,7 @@ def obtener_estado_tracking(tracking_token):
         'puede_escribir': estado in ESTADOS_NOVEDAD,
         'empresa_confirmo': bool(empresa_confirmo) and estado == 'buscando_proveedor',
         'eta_min': eta_min,
+        'eta_desde_min': eta_desde, 'eta_hasta_min': eta_hasta, 'eta_oculto': eta_oculto,
         'distancia_km': round(float(dist_m) / 1000, 1) if (dist_m is not None and hay_doctor) else None,
         'cambios_medico': cambios_medico,
         'puede_cambiar_medico': estado in ('asignado', 'en_camino') and cambios_medico < MAX_CAMBIOS_MEDICO,
@@ -3280,7 +3368,8 @@ def handle_estado_actual_proveedor(request, proveedor_id):
                    ST_Y(origen::geometry) AS lat, ST_X(origen::geometry) AS lng,
                    programada_para, contacto_nombre, contacto_telefono,
                    paciente_dni, paciente_edad, sintomas, antecedentes, alergias,
-                   copago_monto, forma_pago, cliente_telefono_alterno, COALESCE(requiere_pediatra, FALSE)
+                   copago_monto, forma_pago, cliente_telefono_alterno, COALESCE(requiere_pediatra, FALSE),
+                   cierre_pregunta_en, ROUND(EXTRACT(EPOCH FROM (NOW() - llego_en)) / 60)
             FROM solicitudes
             WHERE proveedor_id = %s AND estado IN ('asignado', 'en_camino', 'llego', 'en_atencion')
               AND en_cola_desde IS NULL
@@ -3291,7 +3380,8 @@ def handle_estado_actual_proveedor(request, proveedor_id):
         if row_servicio:
             (sol_id, tipo_servicio, estado, tel, nombre_cliente, direccion, distrito, referencia,
              lat, lng, programada_para, contacto_nombre, contacto_telefono,
-             p_dni, p_edad, p_sintomas, p_antec, p_alergias, p_copago, p_forma, tel_alterno, ped_sa) = row_servicio
+             p_dni, p_edad, p_sintomas, p_antec, p_alergias, p_copago, p_forma, tel_alterno, ped_sa,
+             cierre_pregunta, min_en_servicio) = row_servicio
             servicio_activo = {
                 "solicitud_id": sol_id, "tipo_servicio": tipo_servicio, "estado": estado,
                 "cliente_telefono": tel, "cliente_telefono_alterno": tel_alterno, "requiere_pediatra": bool(ped_sa),
@@ -3305,6 +3395,9 @@ def handle_estado_actual_proveedor(request, proveedor_id):
                 "copago_monto": float(p_copago) if p_copago is not None else None, "forma_pago": p_forma,
                 "mensajes_cliente": _listar_mensajes_cliente(cur, sol_id) if estado in ESTADOS_NOVEDAD else [],
                 "conversacion": _conversacion(cur, sol_id, 60),
+                # pregunta abierta "¿sigues con el paciente?" (la app muestra Sigo / Ya terminé)
+                "pregunta_cierre_en": cierre_pregunta.isoformat() if cierre_pregunta else None,
+                "minutos_en_servicio": int(min_en_servicio) if min_en_servicio is not None else None,
             }
 
         # Servicios que la empresa le dejó esperando: pasan a ser el vigente apenas termine el actual (solo zona, sin datos del paciente)
@@ -3391,7 +3484,7 @@ def handle_actualizar_estado_solicitud(request, solicitud_id, proveedor_id_sesio
         campos_extra = ""
         valores_extra = []
         if estado_nuevo == "finalizado":
-            campos_extra = ", finalizado_en = %s"
+            campos_extra = ", finalizado_en = %s, cierre_pregunta_en = NULL, cierre_alerta_en = NULL, cierre_sigue_hasta = NULL"
             valores_extra = [datetime.now(LIMA_TZ)]
 
         cur.execute(f"""
@@ -3418,6 +3511,8 @@ def handle_actualizar_estado_solicitud(request, solicitud_id, proveedor_id_sesio
                             (_calcular_eta_min(cur, r[0], "en_camino"), solicitud_id))
         elif estado_nuevo == "llego":
             cur.execute("UPDATE solicitudes SET llego_en = NOW() WHERE id = %s", (solicitud_id,))
+        elif estado_nuevo == "en_atencion":
+            cur.execute("UPDATE solicitudes SET en_atencion_en = NOW() WHERE id = %s", (solicitud_id,))
 
         promovido = None
         if estado_nuevo == "finalizado":
@@ -3433,6 +3528,187 @@ def handle_actualizar_estado_solicitud(request, solicitud_id, proveedor_id_sesio
         notificar_cliente_proveedor_en_camino(solicitud_id)
 
     return (json.dumps({"status": "ok", "estado": estado_nuevo}), 200, HEADERS)
+
+
+def _cerrar_servicio(cur, solicitud_id, proveedor_id, estado_actual, cambiado_por):
+    """Pasa el servicio a 'finalizado' dejando el historial al día (si seguía en 'llego' registra primero 'en_atencion').
+    NO hace commit. Devuelve el servicio de la cola del doctor que pasa a ser el vigente, si lo hay."""
+    cur.execute("""
+        UPDATE solicitudes
+        SET estado = 'finalizado', finalizado_en = %s, en_atencion_en = COALESCE(en_atencion_en, NOW()),
+            cierre_pregunta_en = NULL, cierre_alerta_en = NULL, cierre_sigue_hasta = NULL
+        WHERE id = %s
+    """, (datetime.now(LIMA_TZ), solicitud_id))
+    if estado_actual == 'llego':
+        cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+                       VALUES (%s, 'llego', 'en_atencion', %s)""", (solicitud_id, cambiado_por))
+        estado_actual = 'en_atencion'
+    cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+                   VALUES (%s, %s, 'finalizado', %s)""", (solicitud_id, estado_actual, cambiado_por))
+    return _liberar_doctor(cur, proveedor_id, solicitud_id)
+
+
+@con_log_errores
+def handle_cierre_respuesta_proveedor(request, solicitud_id, proveedor_id_sesion):
+    """Respuesta del doctor a "¿sigues con el paciente?": {"respuesta": "sigo" | "termine"}.
+    "sigo" también pasa 'llego' a 'en_atencion'; "termine" finaliza (aunque siguiera en 'llego')."""
+    try:
+        solicitud_id = int(solicitud_id)
+    except ValueError:
+        return _err("solicitud_id inválido")
+    respuesta = (request.get_json(force=True, silent=True) or {}).get("respuesta")
+    if respuesta not in ("sigo", "termine"):
+        return _err("respuesta debe ser 'sigo' o 'termine'")
+
+    conn = get_connection(); cur = conn.cursor()
+    promovido = None
+    try:
+        cur.execute("SELECT estado, proveedor_id FROM solicitudes WHERE id = %s FOR UPDATE", (solicitud_id,))
+        row = cur.fetchone()
+        if not row:
+            conn.rollback()
+            return _err("Solicitud no encontrada", 404)
+        estado, proveedor_asignado = row
+        if str(proveedor_asignado) != str(proveedor_id_sesion):
+            conn.rollback()
+            return _err("Este servicio no está asignado a este proveedor", 403)
+        if estado not in ('llego', 'en_atencion'):
+            conn.rollback()
+            return _err("Este servicio ya no está en atención", 409)
+
+        if respuesta == "sigo":
+            if estado == 'llego':
+                cur.execute("UPDATE solicitudes SET estado = 'en_atencion', en_atencion_en = NOW() WHERE id = %s", (solicitud_id,))
+                cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+                               VALUES (%s, 'llego', 'en_atencion', 'proveedor')""", (solicitud_id,))
+            cur.execute("""UPDATE solicitudes SET cierre_pregunta_en = NULL, cierre_alerta_en = NULL,
+                                  cierre_sigue_hasta = NOW() + make_interval(mins => %s)
+                           WHERE id = %s""", (MAD_PREGUNTA_REPETIR_MIN, solicitud_id))
+            estado_final = 'en_atencion'
+        else:
+            promovido = _cerrar_servicio(cur, solicitud_id, proveedor_asignado, estado, "proveedor")
+            estado_final = 'finalizado'
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+
+    if promovido:
+        _avisar_promocion(promovido)
+    return (json.dumps({"status": "ok", "estado": estado_final}), 200, HEADERS)
+
+
+def _atencion_auto_en_atencion():
+    """'llego' → 'en_atencion' solo, si el doctor sigue (señal reciente) en el punto del paciente pasados unos minutos."""
+    if MAD_EN_ATENCION_AUTO_MIN <= 0 or MAD_LLEGADA_AUTO_METROS <= 0:
+        return 0
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT s.id FROM solicitudes s
+            JOIN proveedores_estado pe ON pe.proveedor_id = s.proveedor_id
+            WHERE s.estado = 'llego' AND s.en_cola_desde IS NULL
+              AND s.llego_en <= NOW() - make_interval(mins => %s)
+              AND pe.ubicacion IS NOT NULL AND pe.actualizado_en > NOW() - INTERVAL '3 minutes'
+              AND ST_Distance(pe.ubicacion, s.origen) <= %s
+            FOR UPDATE OF s SKIP LOCKED
+        """, (MAD_EN_ATENCION_AUTO_MIN, MAD_LLEGADA_AUTO_METROS))
+        ids = [r[0] for r in cur.fetchall()]
+        for sid in ids:
+            cur.execute("UPDATE solicitudes SET estado = 'en_atencion', en_atencion_en = NOW() WHERE id = %s", (sid,))
+            cur.execute("""INSERT INTO solicitudes_historial_estado (solicitud_id, estado_anterior, estado_nuevo, cambiado_por)
+                           VALUES (%s, 'llego', 'en_atencion', 'sistema')""", (sid,))
+        conn.commit()
+        for sid in ids:
+            logging.info(f"[MAD] en atención automático servicio={sid}")
+        return len(ids)
+    finally:
+        cur.close(); conn.close()
+
+
+def _atencion_preguntar_cierre():
+    """A los MAD_PREGUNTA_CIERRE_MIN de haber llegado, le pregunta al doctor si sigue con el paciente."""
+    if MAD_PREGUNTA_CIERRE_MIN <= 0:
+        return 0
+    conn = get_connection(); cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT s.id, s.proveedor_id, ROUND(EXTRACT(EPOCH FROM (NOW() - s.llego_en)) / 60)
+            FROM solicitudes s
+            WHERE s.estado IN ('llego', 'en_atencion') AND s.en_cola_desde IS NULL AND s.proveedor_id IS NOT NULL
+              AND s.llego_en IS NOT NULL AND s.llego_en <= NOW() - make_interval(mins => %s)
+              AND s.cierre_pregunta_en IS NULL
+              AND (s.cierre_sigue_hasta IS NULL OR s.cierre_sigue_hasta <= NOW())
+            FOR UPDATE OF s SKIP LOCKED
+        """, (MAD_PREGUNTA_CIERRE_MIN,))
+        filas = cur.fetchall()
+        for sid, _pid, _min in filas:
+            cur.execute("""UPDATE solicitudes SET cierre_pregunta_en = NOW(), cierre_alerta_en = NULL,
+                                  cierre_preguntas = cierre_preguntas + 1 WHERE id = %s""", (sid,))
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    for sid, pid, minutos in filas:
+        enviar_push_proveedor(pid, "¿Sigues con el paciente?",
+                              f"Llevas {int(minutos or 0)} min en este servicio. Abre la app y dinos si sigues o ya terminaste.", tag="cierre")
+    return len(filas)
+
+
+def _atencion_sin_respuesta():
+    """Pasados MAD_CIERRE_SIN_RESPUESTA_MIN sin respuesta: si el doctor ya se alejó del domicilio, el servicio se finaliza solo;
+    si sigue ahí (o no hay señal que lo desmienta), solo se avisa a monitor y empresa y se repite el aviso al doctor."""
+    if MAD_PREGUNTA_CIERRE_MIN <= 0:
+        return {"cerrados": 0, "alertados": 0}
+    conn = get_connection(); cur = conn.cursor()
+    cerrados, alertados, promovidos = [], [], []
+    try:
+        cur.execute("""
+            SELECT s.id, s.proveedor_id, s.estado,
+                   CASE WHEN pe.ubicacion IS NULL THEN NULL ELSE ST_Distance(pe.ubicacion, s.origen) END,
+                   COALESCE(pe.actualizado_en > s.llego_en, FALSE)
+            FROM solicitudes s
+            LEFT JOIN proveedores_estado pe ON pe.proveedor_id = s.proveedor_id
+            WHERE s.estado IN ('llego', 'en_atencion') AND s.cierre_pregunta_en IS NOT NULL
+              AND s.cierre_pregunta_en <= NOW() - make_interval(mins => %s)
+              AND (s.cierre_alerta_en IS NULL OR s.cierre_alerta_en <= NOW() - make_interval(mins => %s))
+            FOR UPDATE OF s SKIP LOCKED
+        """, (MAD_CIERRE_SIN_RESPUESTA_MIN, MAD_CIERRE_SIN_RESPUESTA_MIN))
+        for sid, pid, estado, dist_m, senal_posterior in cur.fetchall():
+            # "Se alejó" = hay una posición posterior a su llegada y está lejos del domicilio
+            alejado = dist_m is not None and senal_posterior and float(dist_m) > MAD_CIERRE_ALEJADO_METROS
+            if alejado and MAD_CIERRE_AUTO:
+                prom = _cerrar_servicio(cur, sid, pid, estado, "sistema_alejado")
+                cerrados.append((sid, pid, int(dist_m)))
+                if prom:
+                    promovidos.append(prom)
+            else:
+                cur.execute("UPDATE solicitudes SET cierre_alerta_en = NOW() WHERE id = %s", (sid,))
+                alertados.append((sid, pid))
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
+    for sid, pid, dist in cerrados:
+        logging.info(f"[MAD] servicio {sid} finalizado solo: el doctor {pid} se alejó ({dist} m) y no respondió")
+        enviar_push_proveedor(pid, "Servicio finalizado automáticamente",
+                              "Te alejaste del domicilio y no respondiste si seguías con el paciente. Si no era así, avisa a la central.", tag="cierre")
+    for sid, pid in alertados:
+        enviar_push_proveedor(pid, "Sin respuesta: ¿ya terminaste?",
+                              "Seguimos esperando tu respuesta. Abre la app y marca si sigues con el paciente o ya terminaste.", tag="cierre")
+    for prom in promovidos:
+        _avisar_promocion(prom)
+    return {"cerrados": len(cerrados), "alertados": len(alertados)}
+
+
+def _seguimiento_atencion():
+    """Reglas automáticas sobre los servicios en atención. Un paso que falle no impide los demás ni al scheduler."""
+    resultado = {}
+    for nombre, paso in (("en_atencion_auto", _atencion_auto_en_atencion),
+                         ("preguntas", _atencion_preguntar_cierre),
+                         ("sin_respuesta", _atencion_sin_respuesta)):
+        try:
+            resultado[nombre] = paso()
+        except Exception as e:
+            logging.warning(f"[MAD] seguimiento de la atención ({nombre}): {e}")
+    return resultado
 
 
 # ═════════════════════════════════════════════════════════════
@@ -3743,6 +4019,9 @@ def _alertar_demora_busquedas():
 
 @con_log_errores
 def handle_revisar_timeouts_ofertas(request):
+    _recalibrar_eta_si_toca()          # velocidad del tiempo de llegada: se recalcula sola cada 24 h
+    atencion = _seguimiento_atencion() # en atención automático, preguntas de cierre y cierres por alejamiento
+
     # 0) Doctores sin señal reciente dejan de recibir ofertas
     desconectados = _autodesconectar_proveedores()
 
@@ -3841,6 +4120,7 @@ def handle_revisar_timeouts_ofertas(request):
         alertas_demora = []
 
     return (json.dumps({
+        "atencion": atencion,
         "alertas_demora": len(alertas_demora),
         "reabiertas": reabiertas,
         "ofertas_empresa_vencidas": len(empresas_vencidas),
@@ -5208,7 +5488,7 @@ def handle_mad_monitor_datos(request):
                    COALESCE(s.busqueda_desde, s.creado_en) AS busqueda_desde,
                    s.empresa_reservada_id, er.nombre, s.proveedor_reservado_id, pres.nombre, s.cliente_telefono_alterno, COALESCE(s.requiere_pediatra, FALSE),
                    cu.nombre, s.codigo_caso_osa, (s.en_cola_desde IS NOT NULL),
-                   s.tracking_visto_en, s.tracking_ultimo_visto_en
+                   s.tracking_visto_en, s.tracking_ultimo_visto_en, s.cierre_pregunta_en, s.cierre_alerta_en
             FROM solicitudes s
             LEFT JOIN mad_usuarios cu ON cu.id = s.creado_por_usuario_id
             LEFT JOIN proveedores p ON p.id = s.proveedor_id
@@ -5252,7 +5532,8 @@ def handle_mad_monitor_datos(request):
                 "proveedor_reservado_id": r[37], "proveedor_reservado": r[38],
                 "cliente_telefono_alterno": r[39], "requiere_pediatra": bool(r[40]),
                 "registrado_por": r[41], "codigo_osa": r[42], "en_cola": bool(r[43]),
-                "tracking_visto_en": _iso(r[44]), "tracking_ultimo_visto_en": _iso(r[45]), "rechazos_empresa": [],
+                "tracking_visto_en": _iso(r[44]), "tracking_ultimo_visto_en": _iso(r[45]),
+                "cierre_pregunta_en": _iso(r[46]), "cierre_alerta_en": _iso(r[47]), "rechazos_empresa": [],
             })
 
         # Empresas que NO aceptaron la oferta (con su motivo y la hora desde la que tienen unidades)
@@ -6114,14 +6395,14 @@ def handle_mad_empresa_ubicaciones(request):
                    ROUND(EXTRACT(EPOCH FROM (NOW() - pe.actualizado_en)) / 60),
                    sv.id, sv.estado, sv.tipo_servicio, sv.origen_distrito,
                    sv.origen_direccion_texto, sv.origen_referencia, sv.cliente_nombre, sv.paciente_dni, sv.paciente_edad,
-                   sv.codigo_caso_osa, sv.requiere_pediatra
+                   sv.codigo_caso_osa, sv.requiere_pediatra, sv.cierre_pregunta_en, sv.cierre_alerta_en
             FROM proveedores p
             JOIN mad_usuarios u ON u.proveedor_id = p.id AND u.activo
             LEFT JOIN proveedores_estado pe ON pe.proveedor_id = p.id
             LEFT JOIN LATERAL (
                 SELECT sl.id, sl.estado, sl.tipo_servicio, sl.origen_distrito, sl.origen_direccion_texto, sl.origen_referencia,
                        sl.cliente_nombre, sl.paciente_dni, sl.paciente_edad, sl.codigo_caso_osa,
-                       COALESCE(sl.requiere_pediatra, FALSE) AS requiere_pediatra
+                       COALESCE(sl.requiere_pediatra, FALSE) AS requiere_pediatra, sl.cierre_pregunta_en, sl.cierre_alerta_en
                 FROM solicitudes sl
                 WHERE sl.proveedor_id = p.id AND sl.estado IN ('asignado', 'en_camino', 'llego', 'en_atencion')
                   AND sl.en_cola_desde IS NULL
@@ -6149,7 +6430,7 @@ def handle_mad_empresa_ubicaciones(request):
 
     doctores = []
     for (pid, nombre, tipo, estado, lat, lng, minutos, sv_id, sv_estado, sv_tipo, sv_distrito,
-         sv_dir, sv_ref, sv_pac, sv_dni, sv_edad, sv_osa, sv_ped) in filas:
+         sv_dir, sv_ref, sv_pac, sv_dni, sv_edad, sv_osa, sv_ped, sv_pregunta, sv_alerta) in filas:
         minutos = int(minutos) if minutos is not None else None
         if estado == "desconectado" and not sv_id:
             oculto = "desconectado"        # su última posición podría ser su casa
@@ -6163,6 +6444,7 @@ def handle_mad_empresa_ubicaciones(request):
             "en_cola": colas.get(pid, []),
             "servicio": {"id": sv_id, "estado": sv_estado, "tipo": sv_tipo, "distrito": sv_distrito,
                          "direccion": sv_dir, "referencia": sv_ref, "requiere_pediatra": bool(sv_ped),
+                         "cierre_pregunta_en": _iso(sv_pregunta), "cierre_alerta_en": _iso(sv_alerta),
                          **_paciente_dict(sv_pac, sv_dni, sv_edad, sv_osa)} if sv_id else None,
             "minutos_senal": minutos, "oculto": oculto,
             "lat": lat if oculto is None else None, "lng": lng if oculto is None else None,
@@ -6826,6 +7108,12 @@ def mad_router(request, path):
             if err:
                 return err
             return handle_actualizar_estado_solicitud(request, x, s["proveedor_id"])
+        x = _entre(path, "/solicitudes/", "/cierre")
+        if x and m == "POST":
+            s, err = _exigir_proveedor(request)
+            if err:
+                return err
+            return handle_cierre_respuesta_proveedor(request, x, s["proveedor_id"])
         x = _entre(path, "/solicitudes/", "/novedad")
         if x and m == "POST":
             return handle_novedad_doctor(request, x)

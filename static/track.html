@@ -849,8 +849,11 @@ function render(data){
 
   // ETA calculado por el servidor
   const etaMin = data.eta_min ?? null;
+  // Se muestra un rango (más honesto que un número exacto). Si el servidor no confía en el dato, no se promete tiempo.
+  const etaRango = (etaMin != null && data.eta_desde_min != null && data.eta_hasta_min != null)
+    ? `${data.eta_desde_min}–${data.eta_hasta_min} min` : (etaMin != null ? `~${etaMin} min` : null);
   document.getElementById('etaTexto').textContent =
-    etaMin != null ? `~${etaMin} min · ${data.distancia_km} km` : cfg.badge;
+    etaRango ? `${etaRango} · ${data.distancia_km} km` : cfg.badge;
 
   // Textos con el nombre del médico y el tiempo estimado
   let principal = cfg.principal, secundario = cfg.secundario;
@@ -867,8 +870,10 @@ function render(data){
   if (data.estado === 'buscando_proveedor' && data.cambios_medico > 0){
     principal = 'Buscando otro médico para ti';
   }
-  if (['asignado','en_camino'].includes(data.estado) && etaMin != null){
-    secundario = `Llegada estimada: ~${etaMin} min`;
+  if (['asignado','en_camino'].includes(data.estado) && etaRango){
+    secundario = `Llegada estimada: entre ${etaRango.replace(' min','').replace('–',' y ')} minutos`;
+  } else if (['asignado','en_camino'].includes(data.estado) && data.eta_oculto){
+    secundario = 'Estamos actualizando la ubicación del médico para calcular su llegada';
   }
   if (data.programada_para){
     const cuando = fmtProgramada(data.programada_para);

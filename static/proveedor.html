@@ -458,7 +458,7 @@ function btnSilenciarHtml(clave, estilo) {
   return `<button class="btn-silenciar" data-silenciar${hecho ? ' disabled' : ''}${estilo ? ` style="${estilo}"` : ''}>${hecho ? '🔇 Alarma silenciada' : '🔇 Silenciar alarma'}</button>`;
 }
 function silenciarNativo() { try { if (window.MadNativo && typeof window.MadNativo.silenciar === 'function') window.MadNativo.silenciar(); } catch (e) {} }
-const APP_VERSION = "2026-12-23.3";          // debe coincidir con MAD_APP_VERSION de main_mad.py
+const APP_VERSION = "2026-12-23.4";          // debe coincidir con MAD_APP_VERSION de main_mad.py
 const POLL_INTERVAL_MS = 8000;
 const UBICACION_INTERVAL_ACTIVO_MS = 10000;   // mientras está disponible: cada 10 s
 
@@ -635,7 +635,11 @@ function renderContenido(data) {
   controlarAlarma(data);
   try { pintarProgramados(data); } catch (e) {}
   try { pintarCola(data); } catch (e) {}
-  const firma = JSON.stringify([data.oferta_pendiente, data.servicio_activo, disponible]);
+  // los minutos en servicio cambian cada minuto: no cuentan para redibujar (se actualiza solo ese texto)
+  const minCierre = document.getElementById("minCierre");
+  if (minCierre && data.servicio_activo && data.servicio_activo.minutos_en_servicio != null) minCierre.textContent = data.servicio_activo.minutos_en_servicio;
+  const sinMin = data.servicio_activo ? { ...data.servicio_activo, minutos_en_servicio: null } : null;
+  const firma = JSON.stringify([data.oferta_pendiente, sinMin, disponible]);
   if (firma === ultimaFirma) return;      // nada cambió: no se redibuja (evita el parpadeo del mapa)
   ultimaFirma = firma;
 
@@ -664,6 +668,9 @@ function renderContenido(data) {
     if (btnAvanzar) {
       btnAvanzar.onclick = () => avanzarPaso(data.servicio_activo.solicitud_id, data.servicio_activo.estado);
     }
+    const bSigo = document.getElementById("btnCierreSigo"), bFin = document.getElementById("btnCierreFin");
+    if (bSigo) bSigo.onclick = () => responderCierre(data.servicio_activo.solicitud_id, "sigo");
+    if (bFin) bFin.onclick = () => responderCierre(data.servicio_activo.solicitud_id, "termine");
     return;
   }
 
@@ -714,6 +721,15 @@ function renderServicioActivo(servicio) {
         <span class="paso-actual">${PASO_LABEL[servicio.estado] || esc(servicio.estado)}</span>
       </div>
       ${servicio.estado === "asignado" ? btnSilenciarHtml('s' + servicio.solicitud_id, 'margin:0 0 10px') : ''}
+      ${servicio.pregunta_cierre_en && ["llego", "en_atencion"].includes(servicio.estado) ? `
+      <div style="background:#fff4e5;border:2px solid #E8A33D;border-radius:10px;padding:12px;margin:0 0 10px">
+        <b>⏱️ ¿Sigues con el paciente?</b>
+        <div style="margin-top:2px">Llevas <span id="minCierre">${servicio.minutos_en_servicio != null ? esc(servicio.minutos_en_servicio) : '—'}</span> min en este servicio.</div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn-avanzar" style="flex:1;margin:0" id="btnCierreSigo">Sigo con el paciente</button>
+          <button class="btn-avanzar finalizar" style="flex:1;margin:0" id="btnCierreFin">Ya terminé</button>
+        </div>
+      </div>` : ''}
       <div class="direccion-cliente">${esc(servicio.direccion || 'Dirección no especificada')}</div>
       ${servicio.requiere_pediatra ? '<div class="telefono-cliente" style="font-weight:700;color:#7b3fa0">👶 Servicio PEDIÁTRICO</div>' : ''}
       ${servicio.programada_para ? `<div class="telefono-cliente" style="font-weight:700;color:var(--teal-dark)">📅 Programado: ${esc(fmtProgramada(servicio.programada_para))}</div>` : ''}
@@ -854,6 +870,25 @@ document.getElementById("btnEnviarAviso").onclick = async () => {
     err.textContent = "Sin conexión. Intenta de nuevo.";
   } finally { btn.disabled = false; }
 };
+
+/** Respuesta a "¿sigues con el paciente?": "sigo" (se le vuelve a preguntar más tarde) o "termine" (finaliza el servicio). */
+async function responderCierre(solicitudId, respuesta) {
+  for (const id of ["btnCierreSigo", "btnCierreFin"]) {
+    const b = document.getElementById(id);
+    if (b) { b.disabled = true; if (b.id === (respuesta === "sigo" ? "btnCierreSigo" : "btnCierreFin")) b.textContent = "Enviando…"; }
+  }
+  try {
+    await MadAuth.fetch(`${API_BASE}/solicitudes/${solicitudId}/cierre`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ respuesta }),
+    });
+  } catch (e) {
+    // el próximo polling corrige el estado
+  }
+  ultimaFirma = null;
+  consultarEstadoActual();
+}
 
 async function avanzarPaso(solicitudId, estadoActual) {
   const paso = PASO_SIGUIENTE[estadoActual];

@@ -454,6 +454,14 @@ function marcaSeguimiento(s){
     return `<div style="margin-top:3px;padding:4px 7px;border-radius:6px;background:#f1f3f4;color:#5f6b72;font-size:12.5px">📵 El cliente aún no abre el enlace de seguimiento</div>`;
   return '';
 }
+/** Seguimiento de la atención: ¿se le preguntó al doctor si sigue con el paciente y no respondió? */
+function marcaCierre(s){
+  if (s.cierre_alerta_en)
+    return `<div style="margin-top:3px;padding:4px 7px;border-radius:6px;background:#fdecea;color:#a12622;font-size:12.5px">⏰ <b>Posible término:</b> el doctor no respondió si sigue con el paciente (se le preguntó hace ${minutosDesde(s.cierre_pregunta_en) ?? '?'} min)</div>`;
+  if (s.cierre_pregunta_en)
+    return `<div style="margin-top:3px;padding:4px 7px;border-radius:6px;background:#f1f3f4;color:#5f6b72;font-size:12.5px">❓ Se le preguntó al doctor si sigue con el paciente (hace ${minutosDesde(s.cierre_pregunta_en) ?? '?'} min)</div>`;
+  return '';
+}
 function distKm(a, b){
   const R = 6371, r = x => x * Math.PI / 180;
   const dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
@@ -547,6 +555,7 @@ function renderSolicitudes(sols){
         ${s.referencia ? `<div class="muted">Ref: ${esc(s.referencia)}</div>` : ''}
         ${s.codigo_osa ? `<div class="muted">🧾 Código de caso (OSA): <b>${esc(s.codigo_osa)}</b></div>` : ''}
         ${marcaSeguimiento(s)}
+        ${marcaCierre(s)}
         ${(s.rechazos_empresa || []).map(r => `<div style="margin-top:3px;padding:4px 7px;border-radius:6px;background:#fff4e5;font-size:12.5px">🚫 <b>${esc(r.empresa)}</b> no aceptó${r.motivo ? ': ' + esc(r.motivo) : ''}${r.disponible_desde ? ' · 🕒 tiene unidades desde <b>' + esc(fmtProgramada(r.disponible_desde)) + '</b>' : ''}</div>`).join('')}
         ${s.programada_para ? `<div class="muted"><b>📅 ${esc(fmtProgramada(s.programada_para))}</b></div>` : ''}
         <div class="muted">🗂️ ${s.canal === 'callcenter' ? 'Registrado por <b>' + esc(s.registrado_por || 'call center') + '</b>' : 'Solicitado por el cliente (' + esc(s.canal || 'webchat') + ')'}${s.creado_en ? ' · ' + esc(fmtProgramada(s.creado_en)) : ''}</div>

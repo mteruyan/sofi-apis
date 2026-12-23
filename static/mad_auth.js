@@ -94,28 +94,136 @@
     return res;
   }
 
+  // ── Marca (para cambiar el nombre del servicio, edita solo este bloque) ──
+  const MARCA = {
+    nombre: 'Sanitas Home',
+    lema: 'Médico a domicilio y ambulancia con GPS',
+    servicios: 'MAD · UME',
+    pie: 'Un servicio de Sanitas Perú EPS',
+    beneficios: [
+      ['Seguimiento GPS en tiempo real', 'Cada unidad y cada servicio, visibles al instante.'],
+      ['Respuesta en minutos', 'Asignación ágil entre empresas y profesionales.'],
+      ['Acceso protegido', 'Clave y verificación en dos pasos para cada usuario.'],
+    ],
+  };
+  const PERFIL = {
+    coordinador: 'Centro de coordinación',
+    empresa: 'Portal de empresas proveedoras',
+    proveedor: 'Panel del profesional',
+  };
+
+  const IC = {
+    pin: '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 7c-6.6 0-12 5.2-12 11.8C12 28 24 41 24 41s12-13 12-22.2C36 12.2 30.6 7 24 7z" fill="#fff"/><path d="M24 13.5v11M18.5 19h11" stroke="#007A87" stroke-width="3.4" stroke-linecap="round" fill="none"/></svg>',
+    gps: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    rayo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+    escudo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 4.5 5.5v6c0 4.6 3.2 8.4 7.5 10 4.3-1.6 7.5-5.4 7.5-10v-6L12 2.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m8.8 12 2.4 2.4 4.2-4.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    user: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 21c0-4.2 3.6-7 8-7s8 2.8 8 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    ojo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.7-7 10-7 10 7 10 7-3.7 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>',
+    huella: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0v2.5M9 21c-.7-2-1-3.8-1-6v-5a4 4 0 0 1 8 0v5c0 1.6.3 3 1 4.5M12 11v4.5c0 2 .4 3.5 1.2 5M5 14.5v-3M19 15.5c.2 1 .5 2 1 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+  };
+
   const CSS = `
-  #madAuth{position:fixed;inset:0;z-index:5000;background:#f4f6f9;display:flex;align-items:center;justify-content:center;padding:20px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif}
-  #madAuth .card{background:#fff;border-radius:14px;padding:26px 22px;width:100%;max-width:380px;box-shadow:0 2px 14px rgba(0,56,118,.12);text-align:center;color:#1f2937}
-  #madAuth .logo{width:50px;height:50px;border-radius:14px;margin:0 auto 12px;background:linear-gradient(135deg,#003876,#007A87);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:20px}
-  #madAuth h1{font-size:18px;margin:0 0 4px;color:#003876}
-  #madAuth p{font-size:13px;color:#6b7a82;margin:0 0 16px;line-height:1.45}
-  #madAuth input{width:100%;padding:12px 14px;border:1px solid #d7dde5;border-radius:8px;font-size:16px;margin-bottom:10px;box-sizing:border-box}
-  #madAuth input.codigo{text-align:center;letter-spacing:6px;font-size:22px}
-  #madAuth button{width:100%;padding:13px;background:#0057b8;color:#fff;border:none;border-radius:8px;font-size:15px;font-weight:700;cursor:pointer}
-  #madAuth button:disabled{opacity:.6}
-  #madAuth .error{color:#c0392b;font-size:12.5px;min-height:18px;margin-top:10px}
-  #madAuth label.rec{display:flex;align-items:center;gap:8px;font-size:13px;color:#374151;text-align:left;margin:0 0 12px;cursor:pointer}
-  #madAuth label.rec input{width:auto;margin:0}
-  #madAuth .qr{display:flex;justify-content:center;margin:6px 0 10px}
-  #madAuth .secreto{font-family:monospace;font-size:12px;background:#f4f6f9;padding:8px;border-radius:6px;word-break:break-all;margin-bottom:12px}
-  #madAuth .pasos{font-size:12.5px;color:#6b7a82;text-align:left;margin:0 0 12px;padding-left:18px}`;
+  #madAuth{position:fixed;inset:0;z-index:5000;overflow:auto;background:#eef2f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#1f2937;-webkit-font-smoothing:antialiased}
+  #madAuth *{box-sizing:border-box}
+  #madAuth .wrap{min-height:100%;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
+  #madAuth .marca{position:relative;overflow:hidden;color:#fff;padding:48px 56px;display:flex;flex-direction:column;justify-content:space-between;
+    background:radial-gradient(900px 500px at 12% 0%,rgba(0,170,185,.38),transparent 60%),radial-gradient(700px 500px at 100% 100%,rgba(0,87,184,.55),transparent 60%),linear-gradient(155deg,#002a57 0%,#003876 52%,#00616c 130%)}
+  #madAuth .marca::before{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.045) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.045) 1px,transparent 1px);background-size:44px 44px;-webkit-mask-image:linear-gradient(180deg,#000,transparent 85%);mask-image:linear-gradient(180deg,#000,transparent 85%)}
+  #madAuth .ruta{position:absolute;right:-30px;bottom:90px;width:78%;max-width:520px;opacity:.55;pointer-events:none}
+  #madAuth .marca>*:not(.ruta){position:relative}
+  #madAuth .logo-fila{display:flex;align-items:center;gap:14px}
+  #madAuth .logo{width:54px;height:54px;border-radius:15px;flex:none;background:linear-gradient(135deg,#0057b8,#00a0ad);display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.28),inset 0 0 0 1px rgba(255,255,255,.25)}
+  #madAuth .logo svg{width:34px;height:34px}
+  #madAuth .nombre{font-size:26px;font-weight:800;letter-spacing:-.3px;line-height:1.05}
+  #madAuth .servs{display:inline-block;margin-top:5px;font-size:11.5px;font-weight:700;letter-spacing:2px;padding:3px 9px;border-radius:99px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.25)}
+  #madAuth .hero h2{font-size:34px;line-height:1.15;margin:0 0 14px;font-weight:800;letter-spacing:-.6px;max-width:460px}
+  #madAuth .hero>p{font-size:15.5px;line-height:1.5;margin:0 0 30px;color:rgba(255,255,255,.82);max-width:440px}
+  #madAuth .ben{list-style:none;margin:0;padding:0;display:grid;gap:16px;max-width:440px}
+  #madAuth .ben li{display:flex;gap:13px;align-items:flex-start}
+  #madAuth .ben .bi{width:38px;height:38px;border-radius:11px;flex:none;display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2)}
+  #madAuth .ben .bi svg{width:20px;height:20px}
+  #madAuth .ben b{display:block;font-size:14.5px;margin-bottom:2px}
+  #madAuth .ben span{font-size:13px;color:rgba(255,255,255,.75);line-height:1.4}
+  #madAuth .marca .pie{font-size:12px;color:rgba(255,255,255,.65)}
+  #madAuth .lado{display:flex;align-items:center;justify-content:center;padding:32px 24px}
+  #madAuth .card{width:100%;max-width:410px}
+  #madAuth .chip{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#0057b8;background:#e6f0fb;padding:5px 11px;border-radius:99px;margin-bottom:16px}
+  #madAuth .chip::before{content:"";width:7px;height:7px;border-radius:50%;background:#16a34a;box-shadow:0 0 0 3px rgba(22,163,74,.18)}
+  #madAuth h3{font-size:25px;line-height:1.2;margin:0 0 6px;color:#0b2545;letter-spacing:-.3px}
+  #madAuth .sub,#madAuth .cuerpo p{font-size:14px;color:#5b6b78;margin:0 0 20px;line-height:1.5}
+  #madAuth .campo{margin-bottom:15px}
+  #madAuth .campo label{display:block;font-size:12.5px;font-weight:700;color:#334155;margin-bottom:6px}
+  #madAuth .ctl{position:relative}
+  #madAuth .ctl .ico{position:absolute;left:13px;top:50%;transform:translateY(-50%);width:19px;height:19px;color:#8a97a6;pointer-events:none}
+  #madAuth .ctl .ico svg{width:100%;height:100%;display:block}
+  #madAuth input{width:100%;padding:13px 14px;border:1.5px solid #d3dbe6;border-radius:10px;font-size:16px;background:#fff;color:#111827;outline:none;transition:border-color .15s,box-shadow .15s}
+  #madAuth .ctl input{padding-left:42px}
+  #madAuth .ctl input[type=password],#madAuth .ctl input.conojo{padding-right:46px}
+  #madAuth input:focus{border-color:#0057b8;box-shadow:0 0 0 4px rgba(0,87,184,.14)}
+  #madAuth input::placeholder{color:#a3afbd}
+  #madAuth input.codigo{text-align:center;letter-spacing:10px;font-size:26px;font-weight:700;padding:14px 8px 14px 18px;margin-bottom:14px}
+  #madAuth .ojo{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:38px;height:38px;border:none;background:none;color:#8a97a6;border-radius:8px;cursor:pointer;padding:9px}
+  #madAuth .ojo:hover{color:#0057b8;background:#f1f5f9}
+  #madAuth .ojo svg{width:100%;height:100%;display:block}
+  #madAuth .prim,#madAuth .sec{width:100%;padding:14px;border-radius:10px;font-size:15.5px;font-weight:700;cursor:pointer;border:none;display:flex;align-items:center;justify-content:center;gap:8px;transition:filter .15s,transform .05s}
+  #madAuth .prim{background:linear-gradient(135deg,#0057b8,#00479a);color:#fff;box-shadow:0 6px 16px rgba(0,87,184,.28);margin-top:6px}
+  #madAuth .prim:hover:not(:disabled){filter:brightness(1.07)}
+  #madAuth .prim:active:not(:disabled){transform:translateY(1px)}
+  #madAuth .sec{background:#fff;color:#003876;border:2px solid #003876;margin-bottom:14px}
+  #madAuth .sec svg{width:20px;height:20px}
+  #madAuth button:disabled{opacity:.65;cursor:default}
+  #madAuth .error{color:#b42318;font-size:13px;min-height:20px;margin-top:12px;line-height:1.4}
+  #madAuth .error:not(:empty){background:#fef3f2;border:1px solid #fecdca;padding:9px 12px;border-radius:9px}
+  #madAuth .aviso{font-size:12.5px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;padding:7px 11px;border-radius:8px;margin:-4px 0 12px}
+  #madAuth label.rec{display:flex;align-items:center;gap:9px;font-size:13.5px;color:#374151;text-align:left;margin:0 0 14px;cursor:pointer}
+  #madAuth label.rec input{width:18px;height:18px;margin:0;padding:0;accent-color:#0057b8}
+  #madAuth .qr{display:flex;justify-content:center;margin:8px 0 12px;padding:12px;background:#fff;border:1px solid #e2e8f0;border-radius:12px}
+  #madAuth .secreto{font-size:12.5px;color:#5b6b78;background:#f4f6f9;padding:10px 12px;border-radius:9px;word-break:break-all;margin-bottom:14px;line-height:1.5}
+  #madAuth .secreto span{font-family:ui-monospace,Menlo,Consolas,monospace;color:#0b2545;font-weight:700}
+  #madAuth .pasos{font-size:13px;color:#5b6b78;text-align:left;margin:0 0 12px;padding-left:20px;line-height:1.55}
+  #madAuth .seguro{display:flex;align-items:center;justify-content:center;gap:7px;margin-top:26px;font-size:12px;color:#7a8794}
+  #madAuth .seguro svg{width:15px;height:15px;color:#16a34a}
+  #madAuth .pie-m{display:none}
+  @media (max-width:860px){
+    #madAuth .wrap{grid-template-columns:1fr;grid-template-rows:auto 1fr}
+    #madAuth .marca{padding:22px 22px 26px;border-radius:0 0 26px 26px}
+    #madAuth .hero,#madAuth .marca .pie,#madAuth .ruta{display:none}
+    #madAuth .logo{width:46px;height:46px;border-radius:13px}
+    #madAuth .logo svg{width:29px;height:29px}
+    #madAuth .nombre{font-size:22px}
+    #madAuth .lado{align-items:flex-start;padding:26px 20px 20px}
+    #madAuth h3{font-size:22px}
+    #madAuth .pie-m{display:block;text-align:center;font-size:11.5px;color:#8a97a6;margin-top:10px}
+  }`;
 
   function crearUI(titulo) {
     const style = document.createElement('style'); style.textContent = CSS;
     const root = document.createElement('div'); root.id = 'madAuth';
-    root.innerHTML = '<div class="card"><div class="logo">S</div><h1></h1><div class="cuerpo"></div></div>';
-    root.querySelector('h1').textContent = titulo;
+    const bens = MARCA.beneficios.map((b, i) =>
+      `<li><span class="bi">${[IC.gps, IC.rayo, IC.escudo][i] || IC.escudo}</span><div><b></b><span></span></div></li>`).join('');
+    root.innerHTML = `<div class="wrap">
+      <section class="marca">
+        <svg class="ruta" viewBox="0 0 520 300" fill="none" aria-hidden="true"><path d="M10 270C90 250 120 170 200 160S320 190 380 120 470 40 510 30" stroke="#7fe3ee" stroke-width="3" stroke-dasharray="3 10" stroke-linecap="round"/><circle cx="10" cy="270" r="7" fill="#fff"/><circle cx="510" cy="30" r="9" fill="#fff"/><circle cx="510" cy="30" r="20" stroke="#7fe3ee" stroke-opacity=".5" stroke-width="2"/></svg>
+        <div class="logo-fila"><div class="logo">${IC.pin}</div><div><div class="nombre"></div><span class="servs"></span></div></div>
+        <div class="hero"><h2></h2><p></p><ul class="ben">${bens}</ul></div>
+        <div class="pie"></div>
+      </section>
+      <section class="lado"><div class="card">
+        <span class="chip"></span>
+        <div class="cuerpo"></div>
+        <div class="seguro">${IC.lock}<span>Conexión cifrada · Acceso solo para usuarios autorizados</span></div>
+        <div class="pie-m"></div>
+      </div></section></div>`;
+    const t = (sel, txt) => { root.querySelector(sel).textContent = txt; };
+    t('.nombre', MARCA.nombre); t('.servs', MARCA.servicios);
+    t('.hero h2', MARCA.lema); t('.hero>p', 'Coordina, asigna y sigue cada atención desde un solo lugar.');
+    t('.marca .pie', MARCA.pie); t('.pie-m', MARCA.pie);
+    t('.chip', titulo);
+    root.querySelectorAll('.ben li').forEach((li, i) => {
+      li.querySelector('b').textContent = MARCA.beneficios[i][0];
+      li.querySelector('div>span').textContent = MARCA.beneficios[i][1];
+    });
     document.head.appendChild(style); document.body.appendChild(root);
     return {
       render(html) { root.querySelector('.cuerpo').innerHTML = html; },
@@ -138,10 +246,11 @@
 
       async function enviar(boton, accion) {
         const err = ui.q('.error'); err.textContent = '';
-        boton.disabled = true;
+        const txt = boton.textContent;
+        boton.disabled = true; boton.textContent = 'Procesando…';
         try { await accion(err); }
         catch (e) { const el = ui.q('.error'); if (el) el.textContent = 'Error de conexión, intenta nuevamente'; }
-        finally { boton.disabled = false; }
+        finally { boton.disabled = false; boton.textContent = txt; }
       }
 
       function expirada(r) {
@@ -183,11 +292,21 @@
 
       function pantallaLogin(mensaje) {
         const conHuella = bio.activo();
-        ui.render(`<p>Ingresa con tu usuario y clave</p>
-          ${conHuella ? '<button type="button" id="bBio" style="background:#fff;color:#003876;border:2px solid #003876;margin-bottom:12px">👆 Entrar con huella</button>' : ''}
-          <form><input id="u" autocomplete="username" autocapitalize="none" placeholder="Usuario">
-          <input id="p" type="password" autocomplete="current-password" placeholder="Clave">
-          <button type="submit">Ingresar</button></form><div class="error"></div>`);
+        ui.render(`<h3>Iniciar sesión</h3><p class="sub">Ingresa con tu usuario y clave para continuar.</p>
+          ${conHuella ? `<button type="button" id="bBio" class="sec">${IC.huella}Entrar con huella</button>` : ''}
+          <form novalidate>
+          <div class="campo"><label for="u">Usuario</label><div class="ctl"><span class="ico">${IC.user}</span>
+            <input id="u" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Tu usuario"></div></div>
+          <div class="campo"><label for="p">Clave</label><div class="ctl"><span class="ico">${IC.lock}</span>
+            <input id="p" type="password" autocomplete="current-password" placeholder="Tu clave">
+            <button type="button" class="ojo" id="ver" aria-label="Mostrar u ocultar la clave">${IC.ojo}</button></div></div>
+          <div class="aviso" id="caps" style="display:none">Bloq Mayús está activado</div>
+          <button type="submit" class="prim">Ingresar</button></form><div class="error" role="alert"></div>`);
+        ui.q('#ver').onclick = () => { const i = ui.q('#p'); i.type = i.type === 'password' ? 'text' : 'password'; i.focus(); };
+        ui.q('#p').addEventListener('keyup', (ev) => {
+          try { ui.q('#caps').style.display = ev.getModifierState && ev.getModifierState('CapsLock') ? 'block' : 'none'; } catch (e) {}
+        });
+        if (!conHuella && !window.MadNativo) setTimeout(() => { try { ui.q('#u').focus(); } catch (e) {} }, 50);
         if (mensaje) ui.q('.error').textContent = mensaje;
         if (conHuella) {
           ui.q('#bBio').onclick = entrarConHuella;
@@ -214,11 +333,14 @@
       }
 
       function pantallaPassword() {
-        ui.render(`<p>Por seguridad, crea una clave nueva: mínimo 10 caracteres, con letras y números.</p>
-          <form><input id="n1" type="password" autocomplete="new-password" placeholder="Nueva clave">
-          <input id="n2" type="password" autocomplete="new-password" placeholder="Repite la nueva clave">
-          <button type="submit">Guardar clave</button></form><div class="error"></div>`);
-        ui.q('form').onsubmit = (e) => { e.preventDefault(); enviar(ui.q('button'), async (err) => {
+        ui.render(`<h3>Crea tu nueva clave</h3><p class="sub">Por seguridad, elige una clave de mínimo 10 caracteres, con letras y números.</p>
+          <form novalidate>
+          <div class="campo"><label for="n1">Nueva clave</label><div class="ctl"><span class="ico">${IC.lock}</span>
+            <input id="n1" type="password" autocomplete="new-password" placeholder="Nueva clave"></div></div>
+          <div class="campo"><label for="n2">Repite la nueva clave</label><div class="ctl"><span class="ico">${IC.lock}</span>
+            <input id="n2" type="password" autocomplete="new-password" placeholder="Repite la nueva clave"></div></div>
+          <button type="submit" class="prim">Guardar clave</button></form><div class="error" role="alert"></div>`);
+        ui.q('form').onsubmit = (e) => { e.preventDefault(); enviar(ui.q('form button[type=submit]'), async (err) => {
           const n1 = ui.q('#n1').value, n2 = ui.q('#n2').value;
           if (n1 !== n2) { err.textContent = 'Las claves no coinciden'; return; }
           const r = await llamar('/mad/auth/cambiar-password', { nueva_password: n1 }, parcial);
@@ -232,29 +354,29 @@
         const r = await llamar('/mad/auth/totp/iniciar', {}, parcial);
         if (expirada(r)) return;
         if (!r.ok) { pantallaLogin(r.data.error || 'No se pudo configurar Google Authenticator'); return; }
-        ui.render(`<p>Configura <b>Google Authenticator</b> (obligatorio):</p>
+        ui.render(`<h3>Activa la verificación en dos pasos</h3><p class="sub">Configura <b>Google Authenticator</b> (obligatorio):</p>
           <ol class="pasos"><li>Instala Google Authenticator en tu celular.</li>
           <li>Toca <b>+</b> y escanea este código QR.</li>
           <li>Escribe el código de 6 dígitos que aparece.</li></ol>
           <div class="qr" id="qr"></div>
           <div class="secreto">¿No puedes escanear? Ingresa esta clave: <span id="sec"></span></div>
-          <form><input id="c" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
-          ${window.MadNativo ? '<label class="rec"><input type="checkbox" id="rec" checked> Recordar este celular por 30 días</label>' : ''}<button type="submit">Activar y entrar</button></form><div class="error"></div>`);
+          <form novalidate><input id="c" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+          ${window.MadNativo ? '<label class="rec"><input type="checkbox" id="rec" checked> Recordar este celular por 30 días</label>' : ''}<button type="submit" class="prim">Activar y entrar</button></form><div class="error" role="alert"></div>`);
         ui.q('#sec').textContent = r.data.secreto;
         if (window.QRCode) new QRCode(ui.q('#qr'), { text: r.data.otpauth_uri, width: 180, height: 180 });
         bindCodigo();
       }
 
       function pantallaCodigo() {
-        ui.render(`<p>Ingresa el código de 6 dígitos de <b>Google Authenticator</b></p>
-          <form><input id="c" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
-          ${window.MadNativo ? '<label class="rec"><input type="checkbox" id="rec" checked> Recordar este celular por 30 días</label>' : ''}<button type="submit">Verificar</button></form><div class="error"></div>`);
+        ui.render(`<h3>Verificación en dos pasos</h3><p class="sub">Ingresa el código de 6 dígitos de <b>Google Authenticator</b>.</p>
+          <form novalidate><input id="c" class="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+          ${window.MadNativo ? '<label class="rec"><input type="checkbox" id="rec" checked> Recordar este celular por 30 días</label>' : ''}<button type="submit" class="prim">Verificar</button></form><div class="error" role="alert"></div>`);
         ui.q('#c').focus();
         bindCodigo();
       }
 
       function bindCodigo() {
-        ui.q('form').onsubmit = (e) => { e.preventDefault(); enviar(ui.q('button'), async (err) => {
+        ui.q('form').onsubmit = (e) => { e.preventDefault(); enviar(ui.q('form button[type=submit]'), async (err) => {
           const r = await llamar('/mad/auth/totp/verificar', { codigo: ui.q('#c').value, recordar: !!(ui.q('#rec') && ui.q('#rec').checked) }, parcial);
           if (expirada(r)) return;
           if (!r.ok) { err.textContent = r.data.error || 'Código incorrecto'; ui.q('#c').value = ''; return; }
